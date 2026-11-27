@@ -1,0 +1,529 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { supabase } from '@/lib/supabaseClient';
+
+const API = '/api/media/sponsors';
+const IMAGE_TYPES = 'image/jpeg,image/png,image/webp';
+
+const SURFACES = {
+  home: 'Home',
+  pills: 'Pills',
+  video: 'Video',
+} as const;
+
+const MODES = {
+  card: 'Card sponsor',
+  logo: 'Logo sponsor',
+  preroll: 'Spot prima della puntata',
+} as const;
+
+type Surface = keyof typeof SURFACES;
+type Mode = keyof typeof MODES;
+type AssetKind = 'graphic' | 'spot';
+type Entity = 'sponsor' | 'asset' | 'placement';
+
+type Sponsor = {
+  id: string;
+  name: string;
+  website_url: string | null;
+  logo_url: string | null;
+  enabled: boolean;
+};
+
+type Asset = {
+  id: string;
+  sponsor_id: string;
+  name: string;
+  kind: AssetKind;
+  url: string;
+};
+
+type Placement = {
+  id: string;
+  sponsor_id: string;
+  asset_id: string | null;
+  surface: Surface;
+  mode: Mode;
+  format_ids: string[];
+  starts_at: string | null;
+  ends_at: string | null;
+  enabled: boolean;
+  priority: number;
+};
+
+type SponsorData = {
+  sponsors: Sponsor[];
+  assets: Asset[];
+  placements: Placement[];
+  formats: { id: string; name: string }[];
+};
+
+type Editor =
+  | { entity: 'sponsor'; record?: Sponsor }
+  | { entity: 'asset'; record?: Asset }
+  | { entity: 'placement'; record?: Placement };
+
+const ENTITY_NAMES = { sponsor: 'Sponsor', asset: 'Materiale', placement: 'Posizionamento' };
+
+async function adminRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('Accedi nuovamente a Control.');
+  const headers = new Headers(options?.headers);
+  headers.set('Authorization', `Bearer ${session.access_token}`);
+  if (options?.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  const response = await fetch(url, { ...options, headers, cache: 'no-store' });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || `Richiesta fallita (${response.status}).`);
+  return data as T;
+}
+
+function formatDate(iso: string) {
+  return new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+}
+
+function dateInputValue(iso: string | null | undefined) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function text(data: FormData, name: string) {
+  return String(data.get(name) || '').trim();
+}
+
+function field(name: string, label: string, input: ReactNode) {
+  return <label htmlFor={name} className="vstack-tight"><span className="typ-label">{label}</span>{input}</label>;
+}
+
+function Preview({ url, kind, name }: { url: string | null; kind: AssetKind | 'logo'; name: string }) {
+  if (!url) return null;
+  try {
+    if (new URL(url).protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  if (kind === 'spot') {
+    return <video controls playsInline preload="none" src={url} aria-label={name} className="aspect-video w-full max-w-md rounded-[var(--r)] bg-black" />;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt={name} loading="lazy" referrerPolicy="no-referrer" className={kind === 'logo' ? 'h-12 w-24 object-contain' : 'max-h-44 max-w-full rounded-[var(--r)] object-contain'} />
+  );
+}
+
+function AssetField({ kind, initial, busy, onBusy, onError }: {
+  kind: AssetKind | 'logo';
+  initial: string;
+  busy: boolean;
+  onBusy: (value: boolean) => void;
+  onError: (message: string) => void;
+}) {
+  const [url, setUrl] = useState(initial);
+
+  async function upload(file: File) {
+    onBusy(true);
+    onError('');
+    try {
+      if (file.size > 4 * 1024 * 1024) throw new Error('Il file supera il limite di 4 MB.');
+      const body = new FormData();
+      body.set('kind', kind);
+      body.set('file', file);
+      const { url } = await adminRequest<{ url: string }>(`${API}/upload`, { method: 'POST', body });
+      setUrl(url);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Caricamento fallito.');
+    } finally {
+      onBusy(false);
+    }
+  }
+
+  return <div className="vstack-tight">
+    <input type="hidden" name="media_url" value={url} />
+    <label className="vstack-tight">
+      <span className="typ-caption">{busy ? 'Operazione in corso…' : kind === 'spot' ? 'Carica un MP4 fino a 5 secondi e 4 MB' : 'Carica un JPG, PNG o WebP fino a 4 MB'}</span>
+      <input
+        type="file"
+        disabled={busy}
+        accept={kind === 'spot' ? 'video/mp4' : IMAGE_TYPES}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void upload(file);
+        }}
+      />
+    </label>
+    {kind === 'graphic' && <p className="typ-caption">Per le card usa una grafica 25:9, ad esempio 1500 × 540 px.</p>}
+    <Preview url={url} kind={kind} name="Anteprima del materiale" />
+    {kind === 'logo' && url && <button className="btn btn-secondary self-start" type="button" disabled={busy} onClick={() => setUrl('')}>Rimuovi logo</button>}
+  </div>;
+}
+
+function PlacementFields({ data, record }: { data: SponsorData; record?: Placement }) {
+  const [sponsorId, setSponsorId] = useState(record?.sponsor_id ?? '');
+  const [surface, setSurface] = useState<Surface>(record?.surface ?? 'home');
+  const [mode, setMode] = useState<Mode>(record?.mode ?? 'card');
+  const [assetId, setAssetId] = useState(record?.asset_id ?? '');
+  const sponsor = data.sponsors.find(item => item.id === sponsorId);
+  const availableAssets = data.assets.filter(asset =>
+    asset.sponsor_id === sponsorId && asset.kind === (mode === 'preroll' ? 'spot' : 'graphic'));
+  const selectedAsset = availableAssets.find(asset => asset.id === assetId);
+  const isHomeCard = surface === 'home' && mode === 'card';
+
+  return <>
+    {field('placement-sponsor', 'Sponsor', (
+      <select id="placement-sponsor" name="sponsor_id" className="input w-full" required value={sponsorId} onChange={event => {
+        setSponsorId(event.target.value);
+        setAssetId('');
+      }}>
+        <option value="">Seleziona uno sponsor</option>
+        {data.sponsors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    ))}
+    <div className="grid gap-3 sm:grid-cols-2">
+      {field('placement-surface', 'Sezione', (
+        <select id="placement-surface" name="surface" className="input w-full" value={surface} onChange={event => {
+          const value = event.target.value as Surface;
+          setSurface(value);
+          if (value === 'video' || mode === 'preroll') {
+            setMode(value === 'video' ? 'preroll' : 'card');
+            setAssetId('');
+          }
+        }}>
+          {Object.entries(SURFACES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      ))}
+      {field('placement-mode', 'Tipo', (
+        <select id="placement-mode" name="mode" className="input w-full" value={mode} onChange={event => {
+          setMode(event.target.value as Mode);
+          setAssetId('');
+        }}>
+          {Object.entries(MODES).filter(([value]) => (value === 'preroll') === (surface === 'video')).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+      ))}
+    </div>
+    {isHomeCard && <p className="typ-caption">In Home, la card compare subito dopo In evidenza e prima di Replay.</p>}
+    {mode === 'logo'
+      ? sponsor?.logo_url
+        ? <Preview url={sponsor.logo_url} kind="logo" name={sponsor.name} />
+        : <p className="typ-caption">Aggiungi prima un logo alla scheda dello sponsor.</p>
+      : field('placement-asset', 'Materiale', (
+        <select id="placement-asset" name="asset_id" className="input w-full" required value={assetId} onChange={event => setAssetId(event.target.value)}>
+          <option value="">{availableAssets.length ? 'Seleziona il materiale' : 'Nessun materiale compatibile'}</option>
+          {availableAssets.map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+        </select>
+      ))}
+    {selectedAsset && <Preview url={selectedAsset.url} kind={selectedAsset.kind} name={selectedAsset.name} />}
+    {surface === 'video' && <fieldset className="vstack-tight">
+      <legend className="typ-label">Format</legend>
+      <p className="typ-caption">Lascia tutte le caselle vuote per applicare il posizionamento a tutti i format.</p>
+      <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2">
+        {data.formats.map(format => (
+          <label key={format.id} className="flex items-center gap-2 typ-caption">
+            <input type="checkbox" name="format_ids" value={format.id} defaultChecked={record?.format_ids.includes(format.id)} />
+            {format.name}
+          </label>
+        ))}
+      </div>
+    </fieldset>}
+    <div className="grid gap-3 sm:grid-cols-2">
+      {field('placement-start', 'Inizio (facoltativo)', (
+        <input id="placement-start" name="starts_at" className="input w-full" type="datetime-local" defaultValue={dateInputValue(record?.starts_at)} />
+      ))}
+      {field('placement-end', 'Fine (facoltativa)', (
+        <input id="placement-end" name="ends_at" className="input w-full" type="datetime-local" defaultValue={dateInputValue(record?.ends_at)} />
+      ))}
+    </div>
+    {field('placement-priority', 'Priorità', (
+      <input id="placement-priority" name="priority" type="number" min="0" max="1000" step="1" className="input w-full" defaultValue={record?.priority ?? 0} required />
+    ))}
+    <label className="flex items-center gap-2 typ-label">
+      <input type="checkbox" name="enabled" defaultChecked={record?.enabled ?? false} />
+      Attivo
+    </label>
+  </>;
+}
+
+function SponsorEditor({ editor, data, busy, error, onBusy, onError, onCancel, onSave }: {
+  editor: Editor;
+  data: SponsorData;
+  busy: boolean;
+  error: string;
+  onBusy: (value: boolean) => void;
+  onError: (message: string) => void;
+  onCancel: () => void;
+  onSave: (editor: Editor, payload: Record<string, unknown>) => Promise<void>;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: 'start' });
+    panel.current?.focus({ preventScroll: true });
+  }, []);
+  const [kind, setKind] = useState<AssetKind>(editor.entity === 'asset' ? editor.record?.kind ?? 'graphic' : 'graphic');
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const payload: Record<string, unknown> = editor.record ? { id: editor.record.id } : {};
+
+    if (editor.entity === 'sponsor') {
+      Object.assign(payload, {
+        name: text(form, 'name'),
+        website_url: text(form, 'website_url') || null,
+        logo_url: text(form, 'media_url') || null,
+        enabled: form.has('enabled'),
+      });
+    } else if (editor.entity === 'asset') {
+      Object.assign(payload, {
+        sponsor_id: text(form, 'sponsor_id'),
+        name: text(form, 'name'),
+        kind,
+        url: text(form, 'media_url'),
+      });
+    } else {
+      const start = text(form, 'starts_at');
+      const end = text(form, 'ends_at');
+      if (start && end && new Date(start) >= new Date(end)) {
+        onError('La fine deve essere successiva all’inizio.');
+        return;
+      }
+      const mode = text(form, 'mode');
+      const sponsorId = text(form, 'sponsor_id');
+      if (mode === 'logo' && !data.sponsors.find(sponsor => sponsor.id === sponsorId)?.logo_url) {
+        onError('Aggiungi un logo allo sponsor prima di salvare il posizionamento.');
+        return;
+      }
+      Object.assign(payload, {
+        sponsor_id: sponsorId,
+        asset_id: text(form, 'asset_id') || null,
+        surface: text(form, 'surface'),
+        mode,
+        format_ids: form.getAll('format_ids').map(String),
+        starts_at: start ? new Date(start).toISOString() : null,
+        ends_at: end ? new Date(end).toISOString() : null,
+        priority: Number(text(form, 'priority')),
+        enabled: form.has('enabled'),
+      });
+    }
+    void onSave(editor, payload);
+  };
+
+  return <section ref={panel} tabIndex={-1} aria-labelledby="sponsor-editor-title" className="card card-body vstack scroll-mt-20">
+    <h2 id="sponsor-editor-title" className="typ-h1">{editor.record ? 'Modifica' : 'Aggiungi'} {ENTITY_NAMES[editor.entity].toLowerCase()}</h2>
+    <form onSubmit={submit}>
+      <fieldset disabled={busy} className="vstack">
+        {editor.entity !== 'placement' && field('sponsor-name', 'Nome', (
+          <input id="sponsor-name" name="name" className="input w-full" maxLength={100} required defaultValue={editor.record?.name} />
+        ))}
+        {editor.entity === 'sponsor' && <>
+          {field('sponsor-website', 'Sito web (facoltativo)', (
+            <input id="sponsor-website" name="website_url" className="input w-full" type="url" placeholder="https://" defaultValue={editor.record?.website_url ?? ''} />
+          ))}
+          <AssetField kind="logo" initial={editor.record?.logo_url ?? ''} busy={busy} onBusy={onBusy} onError={onError} />
+          <label className="flex items-center gap-2 typ-label">
+            <input type="checkbox" name="enabled" defaultChecked={editor.record?.enabled ?? true} />
+            Attivo
+          </label>
+        </>}
+        {editor.entity === 'asset' && <>
+          {field('asset-sponsor', 'Sponsor', (
+            <select id="asset-sponsor" name="sponsor_id" className="input w-full" required defaultValue={editor.record?.sponsor_id ?? ''}>
+              <option value="">Seleziona uno sponsor</option>
+              {data.sponsors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          ))}
+          {field('asset-kind', 'Tipo', (
+            <select id="asset-kind" className="input w-full" value={kind} onChange={event => setKind(event.target.value as AssetKind)}>
+              <option value="graphic">Grafica</option>
+              <option value="spot">Spot MP4</option>
+            </select>
+          ))}
+          <AssetField key={kind} kind={kind} initial={editor.record?.kind === kind ? editor.record.url : ''} busy={busy} onBusy={onBusy} onError={onError} />
+        </>}
+        {editor.entity === 'placement' && <PlacementFields data={data} record={editor.record} />}
+        {error && <p role="alert" className="typ-label" style={{ color: 'var(--danger)' }}>{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className="btn btn-primary btn-sm">Salva</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>Annulla</button>
+        </div>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function ManagerSection({ title, description, addLabel, onAdd, children, disabled }: {
+  title: string;
+  description: string;
+  addLabel: string;
+  onAdd: () => void;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  return <section className="card card-body vstack">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="typ-h1">{title}</h2>
+        <p className="typ-caption mt-1">{description}</p>
+      </div>
+      <button className="btn btn-primary btn-sm" type="button" disabled={disabled} onClick={onAdd}>{addLabel}</button>
+    </div>
+    {children}
+  </section>;
+}
+
+function RowActions({ onEdit, onDelete, disabled }: { onEdit: () => void; onDelete: () => void; disabled: boolean }) {
+  return <div className="flex shrink-0 gap-2">
+    <button className="btn btn-ghost btn-sm" type="button" disabled={disabled} onClick={onEdit}>Modifica</button>
+    <button className="btn btn-ghost btn-sm" type="button" disabled={disabled} onClick={onDelete}>Elimina</button>
+  </div>;
+}
+
+export default function SponsorsPage() {
+  const [data, setData] = useState<SponsorData | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ entity: Entity; id: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    try {
+      setData(await adminRequest<SponsorData>(API, { signal }));
+    } catch (failure) {
+      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : 'Caricamento fallito.');
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
+
+  function openEditor(next: Editor) {
+    setEditor(next);
+    setPendingDelete(null);
+    setError('');
+    setMessage('');
+  }
+
+  async function mutate(options: RequestInit, action: string, url: string = API) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await adminRequest(url, options);
+      setEditor(null);
+      setPendingDelete(null);
+      setMessage(action);
+      await refresh();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Operazione fallita.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const status = <>
+    {!editor && error && <p role="alert" className="typ-label" style={{ color: 'var(--danger)' }}>{error}</p>}
+    {message && <p role="status" className="typ-caption">{message}</p>}
+  </>;
+
+  return <div className="vstack" style={{ gap: 'var(--s5)' }}>
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 className="typ-h1">Sponsor</h1>
+        <p className="typ-caption mt-1">Gestisci i partner LAVIKA, i materiali e dove compaiono nell’app.</p>
+      </div>
+      <Link className="btn btn-ghost btn-sm" href="/media">Torna a Media</Link>
+    </header>
+    {status}
+    {!data && (error
+      ? <button className="btn btn-ghost btn-sm self-start" type="button" onClick={() => { setError(''); void refresh(); }}>Riprova</button>
+      : <p className="typ-caption" role="status">Caricamento sponsor…</p>)}
+    {data && <>
+      {editor && <SponsorEditor
+        key={`${editor.entity}-${editor.record?.id ?? 'new'}`}
+        editor={editor}
+        data={data}
+        busy={busy}
+        error={error}
+        onBusy={setBusy}
+        onError={setError}
+        onCancel={() => { setEditor(null); setError(''); }}
+        onSave={(selected, payload) => mutate({ method: 'POST', body: JSON.stringify({ entity: selected.entity, data: payload }) }, 'Modifiche salvate.')}
+      />}
+      {pendingDelete && <section className="card card-body vstack">
+        <p className="typ-label">Eliminare {pendingDelete.name}?</p>
+        {pendingDelete.entity === 'sponsor' && <p className="typ-caption">Saranno rimossi anche i materiali e i posizionamenti associati.</p>}
+        <div className="flex gap-2">
+          <button className="btn btn-danger btn-sm" type="button" disabled={busy} onClick={() => void mutate(
+            { method: 'DELETE' },
+            'Elemento eliminato.',
+            `${API}?${new URLSearchParams({ entity: pendingDelete.entity, id: pendingDelete.id })}`,
+          )}>Conferma eliminazione</button>
+          <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => setPendingDelete(null)}>Annulla</button>
+        </div>
+      </section>}
+      <ManagerSection title="Sponsor" description="Nome, logo e sito dei partner." addLabel="Aggiungi sponsor" onAdd={() => openEditor({ entity: 'sponsor' })} disabled={busy}>
+        {!data.sponsors.length && <p className="typ-caption">Nessuno sponsor aggiunto.</p>}
+        {data.sponsors.map(sponsor => <div key={sponsor.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Preview url={sponsor.logo_url} kind="logo" name={sponsor.name} />
+            <div className="min-w-0">
+              <p className="typ-label break-words">{sponsor.name}</p>
+              <p className="typ-caption">{sponsor.enabled ? 'Attivo' : 'Disattivato'}</p>
+            </div>
+          </div>
+          <RowActions disabled={busy} onEdit={() => openEditor({ entity: 'sponsor', record: sponsor })} onDelete={() => {
+            setEditor(null);
+            setPendingDelete({ entity: 'sponsor', id: sponsor.id, name: sponsor.name });
+          }} />
+        </div>)}
+      </ManagerSection>
+      <ManagerSection title="Materiali" description="Grafiche e spot video associati agli sponsor." addLabel="Aggiungi materiale" onAdd={() => openEditor({ entity: 'asset' })} disabled={busy || !data.sponsors.length}>
+        {!data.assets.length && <p className="typ-caption">Nessun materiale caricato.</p>}
+        {data.assets.map(asset => <div key={asset.id} className="vstack-tight border-t border-[var(--border)] pt-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="typ-label break-words">{asset.name}</p>
+              <p className="typ-caption">{data.sponsors.find(sponsor => sponsor.id === asset.sponsor_id)?.name} · {asset.kind === 'spot' ? 'Spot video' : 'Grafica'}</p>
+            </div>
+            <RowActions disabled={busy} onEdit={() => openEditor({ entity: 'asset', record: asset })} onDelete={() => {
+              setEditor(null);
+              setPendingDelete({ entity: 'asset', id: asset.id, name: asset.name });
+            }} />
+          </div>
+          <Preview url={asset.url} kind={asset.kind} name={asset.name} />
+        </div>)}
+      </ManagerSection>
+      <ManagerSection title="Posizionamenti" description="Scegli sezione, format e periodo di visibilità." addLabel="Aggiungi posizionamento" onAdd={() => openEditor({ entity: 'placement' })} disabled={busy || !data.sponsors.length}>
+        {!data.placements.length && <p className="typ-caption">Nessun posizionamento configurato.</p>}
+        {data.placements.map(placement => {
+          const sponsorName = data.sponsors.find(sponsor => sponsor.id === placement.sponsor_id)?.name ?? 'Sponsor';
+          return <div key={placement.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border)] pt-3">
+            <div className="min-w-0">
+              <p className="typ-label break-words">{sponsorName} · {SURFACES[placement.surface]} · {MODES[placement.mode]}</p>
+              <p className="typ-caption">{placement.enabled ? 'Attivo' : 'Disattivato'} · Priorità {placement.priority}</p>
+              <p className="typ-caption break-words">{placement.format_ids.length
+                ? placement.format_ids.map(id => data.formats.find(format => format.id === id)?.name ?? id).join(', ')
+                : 'Tutti i format'}</p>
+              {(placement.starts_at || placement.ends_at) && <p className="typ-caption">
+                {placement.starts_at && `Da ${formatDate(placement.starts_at)}`}
+                {placement.starts_at && placement.ends_at && ' · '}
+                {placement.ends_at && `Fino a ${formatDate(placement.ends_at)}`}
+              </p>}
+            </div>
+            <RowActions disabled={busy} onEdit={() => openEditor({ entity: 'placement', record: placement })} onDelete={() => {
+              setEditor(null);
+              setPendingDelete({ entity: 'placement', id: placement.id, name: `il posizionamento di ${sponsorName}` });
+            }} />
+          </div>;
+        })}
+      </ManagerSection>
+    </>}
+  </div>;
+}

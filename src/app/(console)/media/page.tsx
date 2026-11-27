@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Film, ImageIcon, Users, Cloud, Database, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Film, ImageIcon, Users, Cloud, Database, ArrowRight, ShieldCheck, Megaphone } from 'lucide-react';
 
 interface HubStats {
   formats: number;
@@ -66,6 +66,13 @@ export default function MediaHubPage() {
       desc: 'Cutout (sfondo trasparente) per hero pagine giocatore.',
       stat: stats ? `${stats.playersWithCutout}/${stats.players} con cutout` : '…',
       accent: 'var(--ok)',
+    },
+    {
+      href: '/media/sponsors',
+      icon: Megaphone,
+      title: 'Sponsor',
+      desc: 'Gestisci partner, grafiche, spot e posizionamenti nell’app.',
+      accent: 'var(--info)',
     },
     {
       href: '/roster',

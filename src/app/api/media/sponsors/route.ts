@@ -1,0 +1,126 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { requireMediaAdmin } from '@/lib/requireMediaAdmin';
+import { revalidateAppContent } from '@/lib/revalidateAppContent';
+import { isSponsorMediaUrl } from '@/lib/sponsorMedia';
+import { supabaseServer } from '@/lib/supabaseServer';
+
+const uuid = z.uuid();
+const name = z.string().trim().min(1).max(100);
+const httpsUrl = z.url({ protocol: /^https$/ }).max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return !url.username && !url.password && /^https:\/\//i.test(value);
+    } catch {
+      return false;
+    }
+  });
+const entity = z.enum(['sponsor', 'asset', 'placement']);
+const tables = { sponsor: 'sponsors', asset: 'sponsor_assets', placement: 'sponsor_placements' } as const;
+const fields = {
+  sponsor: 'id,name,website_url,logo_url,enabled',
+  asset: 'id,sponsor_id,name,kind,url',
+  placement: 'id,sponsor_id,asset_id,surface,mode,format_ids,starts_at,ends_at,enabled,priority',
+} as const;
+const id = uuid.optional();
+const date = z.iso.datetime({ offset: true }).nullable();
+const edit = z.discriminatedUnion('entity', [
+  z.object({ entity: z.literal('sponsor'), data: z.object({
+    id, name, website_url: httpsUrl.nullable(),
+    logo_url: httpsUrl.refine((value) => isSponsorMediaUrl(value, 'logo')).nullable(),
+    enabled: z.boolean(),
+  }) }),
+  z.object({ entity: z.literal('asset'), data: z.object({
+    id, sponsor_id: uuid, name, kind: z.enum(['graphic', 'spot']), url: httpsUrl,
+  }).refine(({ url, kind }) => isSponsorMediaUrl(url, kind), { path: ['url'] }) }),
+  z.object({ entity: z.literal('placement'), data: z.object({
+    id, sponsor_id: uuid, asset_id: uuid.nullable(),
+    surface: z.enum(['home', 'pills', 'video']), mode: z.enum(['card', 'logo', 'preroll']),
+    format_ids: z.array(z.string().min(1).max(150)).max(100).transform((values) => [...new Set(values)]),
+    starts_at: date, ends_at: date, enabled: z.boolean(), priority: z.number().int().min(0).max(1000),
+  }).refine((value) => {
+    if (value.starts_at && value.ends_at && Date.parse(value.starts_at) >= Date.parse(value.ends_at)) return false;
+    if (value.surface === 'video') return value.mode === 'preroll' && !!value.asset_id;
+    return !value.format_ids.length && (value.mode === 'card' ? !!value.asset_id : value.mode === 'logo' && !value.asset_id);
+  }) }),
+]);
+
+function error(message: string, status: number) {
+  return NextResponse.json({ error: message }, { status });
+}
+
+function databaseError(problem: { code: string; message: string }) {
+  if (problem.code === '23503') return error('Il materiale è associato a un posizionamento oppure non appartiene allo sponsor selezionato.', 409);
+  if (problem.code === '23514') return error('I dati del posizionamento non sono validi.', 400);
+  console.error('[sponsors] database error', problem.code, problem.message);
+  return error('Archivio sponsor non disponibile', 503);
+}
+
+export async function GET(request: Request) {
+  const denied = await requireMediaAdmin(request);
+  if (denied) return denied;
+  if (!supabaseServer) return error('Archivio sponsor non disponibile', 503);
+  const [sponsors, assets, placements, formats] = await Promise.all([
+    supabaseServer.from(tables.sponsor).select(fields.sponsor).order('name'),
+    supabaseServer.from(tables.asset).select(fields.asset).order('name'),
+    supabaseServer.from(tables.placement).select(fields.placement).order('priority', { ascending: false }).order('id'),
+    supabaseServer.from('content_formats').select('id,title').order('title'),
+  ]);
+  for (const result of [sponsors, assets, placements, formats]) {
+    if (result.error) return databaseError(result.error);
+  }
+  return NextResponse.json({
+    sponsors: sponsors.data ?? [],
+    assets: assets.data ?? [],
+    placements: placements.data ?? [],
+    formats: (formats.data ?? []).map(({ id, title }) => ({ id, name: title })),
+  });
+}
+
+export async function POST(request: Request) {
+  const denied = await requireMediaAdmin(request);
+  if (denied) return denied;
+  if (!supabaseServer) return error('Archivio sponsor non disponibile', 503);
+  const parsed = edit.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return error('Controlla i campi, gli allegati e le date.', 400);
+
+  const input = parsed.data;
+  if (input.entity === 'placement') {
+    const placement = input.data;
+    if (placement.format_ids.length) {
+      const { data, error: lookupError } = await supabaseServer.from('content_formats')
+        .select('id').in('id', placement.format_ids);
+      if (lookupError) return databaseError(lookupError);
+      if (data.length !== placement.format_ids.length) return error('Uno dei format selezionati non esiste.', 400);
+    }
+    if (placement.mode === 'logo' && placement.enabled) {
+      const { data, error: lookupError } = await supabaseServer.from('sponsors')
+        .select('logo_url').eq('id', placement.sponsor_id).maybeSingle();
+      if (lookupError) return databaseError(lookupError);
+      if (!data?.logo_url) return error('Carica il logo dello sponsor prima di attivare il posizionamento.', 400);
+    }
+  }
+  const { id: recordId, ...attributes } = input.data;
+  const table = supabaseServer.from(tables[input.entity]);
+  const result = await (recordId ? table.update(attributes).eq('id', recordId) : table.insert(attributes))
+    .select('id').maybeSingle();
+  if (result.error) return databaseError(result.error);
+  if (!result.data) return error('Record non trovato', 404);
+  const appRefreshed = await revalidateAppContent();
+  return NextResponse.json({ id: result.data.id, appRefreshed });
+}
+
+export async function DELETE(request: Request) {
+  const denied = await requireMediaAdmin(request);
+  if (denied) return denied;
+  if (!supabaseServer) return error('Archivio sponsor non disponibile', 503);
+  const search = new URL(request.url).searchParams;
+  const type = entity.safeParse(search.get('entity'));
+  const record = uuid.safeParse(search.get('id'));
+  if (!type.success || !record.success) return error('Identificativo non valido', 400);
+  const result = await supabaseServer.from(tables[type.data]).delete().eq('id', record.data).select('id').maybeSingle();
+  if (result.error) return databaseError(result.error);
+  if (!result.data) return error('Record non trovato', 404);
+  return NextResponse.json({ ok: true, appRefreshed: await revalidateAppContent() });
+}
