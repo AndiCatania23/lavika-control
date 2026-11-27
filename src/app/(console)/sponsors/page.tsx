@@ -10,17 +10,26 @@ import { SponsorAgreements } from '@/components/media/SponsorAgreements';
 const API = '/api/media/sponsors';
 const IMAGE_TYPES = 'image/jpeg,image/png,image/webp';
 
-const SURFACES = {
-  home: 'Home',
-  pills: 'Pills',
-  video: 'Video',
-} as const;
-
 const SLOTS = {
-  home: { icon: House, description: 'Tra In evidenza e Replay, oppure logo sul video in evidenza.' },
-  pills: { icon: Zap, description: 'In Tutte, card dopo il carosello Flash e prima di Numeri. Puoi anche usare il logo sulla card editoriale.' },
-  video: { icon: Play, description: 'Mini spot prima della puntata, per tutti o alcuni format.' },
-} satisfies Record<keyof typeof SURFACES, { icon: typeof House; description: string }>;
+  before_replay: {
+    surface: 'home', homeSlot: 'before_replay', icon: House,
+    title: 'Home · Prima di Replay',
+    description: 'Card tra In evidenza e Replay, oppure logo sul video in evidenza.',
+  },
+  before_stories: {
+    surface: 'home', homeSlot: 'before_stories', icon: House,
+    title: 'Home · Prima di Altre storie',
+    description: 'Card dedicata prima di Altre storie.',
+  },
+  pills: {
+    surface: 'pills', homeSlot: null, icon: Zap, title: 'Pills',
+    description: 'In Tutte, card dopo Flash e prima di Numeri, oppure logo sulla card editoriale.',
+  },
+  video: {
+    surface: 'video', homeSlot: null, icon: Play, title: 'Video',
+    description: 'Mini spot prima della puntata, per tutti o alcuni format.',
+  },
+} as const;
 
 const MODES = {
   card: 'Card sponsor',
@@ -28,7 +37,9 @@ const MODES = {
   preroll: 'Spot prima della puntata',
 } as const;
 
-type Surface = keyof typeof SURFACES;
+type Slot = keyof typeof SLOTS;
+type Surface = (typeof SLOTS)[Slot]['surface'];
+type HomeSlot = Extract<Slot, 'before_replay' | 'before_stories'>;
 type Mode = keyof typeof MODES;
 type AssetKind = 'graphic' | 'spot';
 type Entity = 'sponsor' | 'asset' | 'placement';
@@ -66,6 +77,7 @@ type Placement = {
   asset_id: string | null;
   agreement_id: string | null;
   surface: Surface;
+  home_slot: HomeSlot | null;
   mode: Mode;
   format_ids: string[];
   starts_at: string | null;
@@ -74,10 +86,17 @@ type Placement = {
   priority: number;
 };
 
+type HomeSlotSettings = {
+  slot: HomeSlot;
+  strategy: 'fixed' | 'rotate';
+  fixed_placement_id: string | null;
+};
+
 type SponsorData = {
   sponsors: Sponsor[];
   assets: Asset[];
   placements: Placement[];
+  homeSlots: HomeSlotSettings[];
   formats: { id: string; name: string }[];
 };
 
@@ -91,7 +110,7 @@ type PlacementAgreement = {
 type Editor =
   | { entity: 'sponsor'; record?: Sponsor }
   | { entity: 'asset'; sponsorId: string; kind: AssetKind; record?: Asset }
-  | { entity: 'placement'; surface: Surface; record?: Placement };
+  | { entity: 'placement'; slot: Slot; sponsorId?: string; record?: Placement };
 
 
 async function adminRequest<T>(url: string, options?: RequestInit): Promise<T> {
@@ -187,8 +206,69 @@ function AssetField({ kind, initial, busy, onBusy, onError }: {
   </div>;
 }
 
-function PlacementFields({ data, surface, record }: { data: SponsorData; surface: Surface; record?: Placement }) {
-  const [sponsorId, setSponsorId] = useState(record?.sponsor_id ?? '');
+function placementMatchesSlot(placement: Placement, slot: Slot) {
+  return placement.surface === SLOTS[slot].surface
+    && (placement.surface !== 'home' || (placement.home_slot ?? 'before_replay') === slot);
+}
+
+function HomeSlotPolicy({ slot, settings, assignments, sponsors, assets, busy, onSave }: {
+  slot: HomeSlot;
+  settings?: HomeSlotSettings;
+  assignments: Placement[];
+  sponsors: Sponsor[];
+  assets: Asset[];
+  busy: boolean;
+  onSave: (settings: HomeSlotSettings) => Promise<void>;
+}) {
+  const [strategy, setStrategy] = useState<HomeSlotSettings['strategy']>(settings?.strategy ?? 'fixed');
+  const [placementId, setPlacementId] = useState(settings?.fixed_placement_id ?? '');
+  const fixedExists = assignments.some(assignment => assignment.id === placementId);
+  const changed = !settings || settings.strategy !== strategy
+    || (strategy === 'fixed' && settings.fixed_placement_id !== placementId);
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !changed || (strategy === 'fixed' && !fixedExists)) return;
+    void onSave({ slot, strategy, fixed_placement_id: strategy === 'fixed' ? placementId : null });
+  }
+
+  return <section className="card card-body vstack-tight">
+    <h2 className="typ-label">Visualizzazione dello spazio</h2>
+    {settings?.strategy === 'fixed' && !settings.fixed_placement_id && assignments.length > 0 && (
+      <p className="typ-caption">Scegli un’assegnazione per fissare la card. Nel frattempo lo spazio usa la prima disponibile.</p>
+    )}
+    <form onSubmit={save}>
+      <fieldset className="vstack-tight" disabled={busy}>
+        {field('home-slot-strategy', 'Modalità', (
+          <select id="home-slot-strategy" className="input w-full" value={strategy} onChange={event => setStrategy(event.target.value as HomeSlotSettings['strategy'])}>
+            <option value="fixed">Card fissa</option>
+            <option value="rotate">Rotazione equa</option>
+          </select>
+        ))}
+        {strategy === 'fixed' ? field('home-slot-fixed', 'Assegnazione fissa', (
+          <select id="home-slot-fixed" className="input w-full" required value={placementId} onChange={event => setPlacementId(event.target.value)}>
+            <option value="">Seleziona un’assegnazione di questo spazio</option>
+            {placementId && !fixedExists && <option value={placementId}>Assegnazione non disponibile</option>}
+            {assignments.map(placement => {
+              const sponsor = sponsors.find(sponsor => sponsor.id === placement.sponsor_id);
+              const asset = assets.find(asset => asset.id === placement.asset_id);
+              return <option key={placement.id} value={placement.id}>
+                {sponsor?.name ?? 'Sponsor'} · {asset?.name ?? MODES[placement.mode]}{!placement.enabled || !sponsor?.enabled ? ' · Disattivato' : ''}
+              </option>;
+            })}
+          </select>
+        )) : <p className="typ-caption">Le card attive in questo spazio hanno lo stesso peso, tenendo conto dello sponsor scelto nell’altro spazio.</p>}
+        {strategy === 'fixed' && !assignments.length && <p className="typ-caption">Aggiungi un’assegnazione a questo spazio per scegliere lo sponsor fisso.</p>}
+        <p className="typ-caption">Ogni sponsor compare al massimo una volta in Home. La card fissa ha precedenza sulla rotazione.</p>
+        <button type="submit" className="btn btn-primary btn-sm self-start" disabled={!changed || (strategy === 'fixed' && !fixedExists)}>Salva modalità</button>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function PlacementFields({ data, slot, initialSponsorId, record }: { data: SponsorData; slot: Slot; initialSponsorId?: string; record?: Placement }) {
+  const { surface, title, description } = SLOTS[slot];
+  const [sponsorId, setSponsorId] = useState(record?.sponsor_id ?? initialSponsorId ?? '');
   const [mode, setMode] = useState<Mode>(record?.mode ?? (surface === 'video' ? 'preroll' : 'card'));
   const [assetId, setAssetId] = useState(record?.asset_id ?? '');
   const [agreementId, setAgreementId] = useState(record?.agreement_id ?? '');
@@ -221,7 +301,6 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
   const availableAssets = data.assets.filter(asset =>
     asset.sponsor_id === sponsorId && asset.kind === (mode === 'preroll' ? 'spot' : 'graphic'));
   const selectedAsset = availableAssets.find(asset => asset.id === assetId);
-  const isHomeCard = surface === 'home' && mode === 'card';
   const formats = [
     ...data.formats,
     ...(record?.format_ids ?? []).filter(id => !data.formats.some(format => format.id === id))
@@ -229,6 +308,10 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
   ];
 
   return <>
+    <div>
+      <p className="typ-label">{title}</p>
+      <p className="typ-caption">{description}</p>
+    </div>
     {field('placement-sponsor', 'Sponsor', (
       <select id="placement-sponsor" name="sponsor_id" className="input w-full" required value={sponsorId} onChange={event => {
         setSponsorId(event.target.value);
@@ -239,9 +322,8 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
         {data.sponsors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     ))}
-    <input type="hidden" name="surface" value={surface} />
-    {surface === 'video'
-      ? <input type="hidden" name="mode" value="preroll" />
+    {slot === 'video' || slot === 'before_stories'
+      ? <input type="hidden" name="mode" value={slot === 'video' ? 'preroll' : 'card'} />
       : field('placement-mode', 'Come appare', (
         <select id="placement-mode" name="mode" className="input w-full" value={mode} onChange={event => {
           setMode(event.target.value as Mode);
@@ -252,7 +334,6 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
           <option value="logo">Logo sulla card esistente</option>
         </select>
       ))}
-    {isHomeCard && <p className="typ-caption">In Home, la card compare subito dopo In evidenza e prima di Replay.</p>}
     {sponsor && !sponsor.enabled && <p className="typ-caption">Questo sponsor è disattivato nella sua scheda.</p>}
     {mode === 'logo'
       ? sponsor?.logo_url
@@ -265,6 +346,9 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
         </select>
       ))}
     {selectedAsset && <Preview url={selectedAsset.url} kind={selectedAsset.kind} name={selectedAsset.name} />}
+    {sponsor && mode !== 'logo' && !availableAssets.length && <p className="typ-caption">
+      Carica {mode === 'preroll' ? 'un mini spot' : 'una card'} nella scheda di {sponsor.name} per completare l’assegnazione.
+    </p>}
     {sponsorId && <>
       {field('placement-agreement', 'Accordo commerciale (facoltativo)', (
         <select id="placement-agreement" name="agreement_id" className="input w-full" value={agreementId} onChange={event => setAgreementId(event.target.value)}>
@@ -298,7 +382,7 @@ function PlacementFields({ data, surface, record }: { data: SponsorData; surface
         <input id="placement-end" name="ends_at" className="input w-full" type="datetime-local" defaultValue={dateInputValue(record?.ends_at)} />
       ))}
     </div>
-    {field('placement-priority', 'Priorità', (
+    {surface !== 'home' && field('placement-priority', 'Priorità', (
       <input id="placement-priority" name="priority" type="number" min="0" max="1000" step="1" className="input w-full" defaultValue={record?.priority ?? 0} required />
     ))}
     <label className="flex items-center gap-2 typ-label">
@@ -365,12 +449,13 @@ function SponsorEditor({ editor, data, busy, error, onBusy, onError, onCancel, o
         sponsor_id: sponsorId,
         asset_id: text(form, 'asset_id') || null,
         agreement_id: text(form, 'agreement_id') || null,
-        surface: text(form, 'surface'),
+        surface: SLOTS[editor.slot].surface,
+        home_slot: SLOTS[editor.slot].homeSlot,
         mode,
         format_ids: form.getAll('format_ids').map(String),
         starts_at: start ? new Date(start).toISOString() : null,
         ends_at: end ? new Date(end).toISOString() : null,
-        priority: Number(text(form, 'priority')),
+        priority: SLOTS[editor.slot].surface === 'home' ? editor.record?.priority ?? 0 : Number(text(form, 'priority')),
         enabled: form.has('enabled'),
       });
     }
@@ -406,7 +491,7 @@ function SponsorEditor({ editor, data, busy, error, onBusy, onError, onCancel, o
         {editor.entity === 'asset' && (
           <AssetField kind={editor.kind} initial={editor.record?.url ?? ''} busy={busy} onBusy={onBusy} onError={onError} />
         )}
-        {editor.entity === 'placement' && <PlacementFields data={data} surface={editor.surface} record={editor.record} />}
+        {editor.entity === 'placement' && <PlacementFields data={data} slot={editor.slot} initialSponsorId={editor.sponsorId} record={editor.record} />}
         {error && <p role="alert" className="typ-label" style={{ color: 'var(--danger)' }}>{error}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="submit" className="btn btn-primary btn-sm">Salva</button>
@@ -448,7 +533,7 @@ export default function SponsorsPage() {
   const [data, setData] = useState<SponsorData | null>(null);
   const [view, setView] = useState<'sponsors' | 'slots'>('sponsors');
   const [sponsorId, setSponsorId] = useState<string | null>(null);
-  const [slot, setSlot] = useState<Surface | null>(null);
+  const [slot, setSlot] = useState<Slot | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ entity: Entity; id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -489,9 +574,12 @@ export default function SponsorsPage() {
     setMessage('');
     try {
       const result = await adminRequest<{ id?: string }>(url, options);
-      if (editor?.entity === 'sponsor' && result.id) setSponsorId(result.id);
+      const newSponsorPlacement = result.id && editor?.entity === 'sponsor' && view === 'slots' && slot
+        ? { entity: 'placement' as const, slot, sponsorId: result.id }
+        : null;
+      if (editor?.entity === 'sponsor' && result.id && view === 'sponsors') setSponsorId(result.id);
       if (pendingDelete?.entity === 'sponsor' && pendingDelete.id === sponsorId) setSponsorId(null);
-      setEditor(null);
+      setEditor(newSponsorPlacement);
       setPendingDelete(null);
       setMessage(action);
       await refresh();
@@ -515,7 +603,9 @@ export default function SponsorsPage() {
   }
 
   const selectedSponsor = data?.sponsors.find(sponsor => sponsor.id === sponsorId);
-  const slotAssignments = data?.placements.filter(placement => placement.surface === slot) ?? [];
+  const slotAssignments = slot ? data?.placements.filter(placement => placementMatchesSlot(placement, slot)) ?? [] : [];
+  const homeSlot = slot ? SLOTS[slot].homeSlot : null;
+  const homeSettings = homeSlot && data?.homeSlots?.find(settings => settings.slot === homeSlot);
 
   return <div className="vstack" style={{ gap: 'var(--s5)' }}>
     <header className="flex flex-wrap items-center justify-between gap-3">
@@ -614,18 +704,18 @@ export default function SponsorsPage() {
           })}
         </div>
       </>}
-      {view === 'slots' && !slot && <div className="grid gap-4 md:grid-cols-3">
-        {(Object.keys(SLOTS) as Surface[]).map(surface => {
-          const { icon: Icon, description } = SLOTS[surface];
-          return <button key={surface} type="button" className="card card-body vstack text-left hover:border-current"
+      {view === 'slots' && !slot && <div className="grid gap-4 md:grid-cols-2">
+        {(Object.keys(SLOTS) as Slot[]).map(key => {
+          const { icon: Icon, title, description } = SLOTS[key];
+          return <button key={key} type="button" disabled={busy} className="card card-body vstack text-left hover:border-current"
             onClick={() => {
               resetPanel();
-              setSlot(surface);
-              if (!data.placements.some(item => item.surface === surface) && data.sponsors.length) {
-                openEditor({ entity: 'placement', surface });
+              setSlot(key);
+              if (!SLOTS[key].homeSlot && !data.placements.some(item => placementMatchesSlot(item, key)) && data.sponsors.length) {
+                openEditor({ entity: 'placement', slot: key });
               }
             }}>
-            <span className="flex items-center gap-2 typ-h1"><Icon size={20} aria-hidden="true" />{SURFACES[surface]}</span>
+            <span className="flex items-center gap-2 typ-h1"><Icon size={20} aria-hidden="true" />{title}</span>
             <span className="typ-caption">{description}</span>
           </button>;
         })}
@@ -633,12 +723,21 @@ export default function SponsorsPage() {
       {view === 'slots' && slot && <>
         <button className="btn btn-ghost btn-sm self-start" type="button" disabled={busy}
           onClick={() => { resetPanel(); setSlot(null); }}>Tutti gli spazi</button>
-        <ManagerSection title={SURFACES[slot]} description={SLOTS[slot].description}
-          addLabel="Assegna sponsor" onAdd={() => openEditor({ entity: 'placement', surface: slot })} disabled={busy || !data.sponsors.length}>
-          {!data.sponsors.length && <button className="btn btn-ghost btn-sm self-start" type="button" onClick={() => {
-            setView('sponsors');
-            setSponsorId(null);
-            setSlot(null);
+        {homeSlot && <HomeSlotPolicy
+          key={`${homeSlot}-${homeSettings ? `${homeSettings.strategy}-${homeSettings.fixed_placement_id ?? ''}` : 'legacy'}`}
+          slot={homeSlot}
+          settings={homeSettings || undefined}
+          assignments={slotAssignments}
+          sponsors={data.sponsors}
+          assets={data.assets}
+          busy={busy || !!editor || !!pendingDelete}
+          onSave={settings => mutate({
+            method: 'POST', body: JSON.stringify({ entity: 'home_slot', data: settings }),
+          }, 'Regola di visualizzazione salvata.')}
+        />}
+        <ManagerSection title={SLOTS[slot].title} description={SLOTS[slot].description}
+          addLabel="Assegna sponsor" onAdd={() => openEditor({ entity: 'placement', slot })} disabled={busy || !data.sponsors.length}>
+          {!data.sponsors.length && <button className="btn btn-ghost btn-sm self-start" type="button" disabled={busy} onClick={() => {
             openEditor({ entity: 'sponsor' });
           }}>Crea uno sponsor</button>}
           {!!data.sponsors.length && !slotAssignments.length && <p className="typ-caption">Nessuno sponsor assegnato.</p>}
@@ -648,7 +747,11 @@ export default function SponsorsPage() {
             return <div key={placement.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border)] pt-3">
               <div className="min-w-0">
                 <p className="typ-label break-words">{sponsorName} · {assetName ?? MODES[placement.mode]}</p>
-                <p className="typ-caption">{placement.enabled ? 'Abilitato' : 'Disattivato'} · Priorità {placement.priority}</p>
+                <p className="typ-caption">
+                  {placement.enabled ? 'Abilitato' : 'Disattivato'}
+                  {homeSettings && placement.id === homeSettings.fixed_placement_id && ' · Fissato'}
+                  {!homeSlot && ` · Priorità ${placement.priority}`}
+                </p>
                 {slot === 'video' && <p className="typ-caption break-words">{placement.format_ids.length
                   ? placement.format_ids.map(id => data.formats.find(format => format.id === id)?.name ?? id).join(', ')
                   : 'Tutti i format'}</p>}
@@ -658,7 +761,7 @@ export default function SponsorsPage() {
                   {placement.ends_at && `Fino a ${formatDate(placement.ends_at)}`}
                 </p>}
               </div>
-              <RowActions disabled={busy} onEdit={() => openEditor({ entity: 'placement', surface: slot, record: placement })}
+              <RowActions disabled={busy} onEdit={() => openEditor({ entity: 'placement', slot, record: placement })}
                 onDelete={() => requestDelete('placement', placement.id, `l’assegnazione di ${sponsorName}`)} />
             </div>;
           })}

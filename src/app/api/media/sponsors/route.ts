@@ -17,11 +17,12 @@ const httpsUrl = z.url({ protocol: /^https$/ }).max(2048)
     }
   });
 const entity = z.enum(['sponsor', 'asset', 'placement']);
+const homeSlot = z.enum(['before_replay', 'before_stories']);
 const tables = { sponsor: 'sponsors', asset: 'sponsor_assets', placement: 'sponsor_placements' } as const;
 const fields = {
   sponsor: 'id,name,website_url,logo_url,enabled,legal_name,contact_name,email,phone,tax_id,billing_address',
   asset: 'id,sponsor_id,name,kind,url',
-  placement: 'id,sponsor_id,asset_id,surface,mode,format_ids,starts_at,ends_at,enabled,priority,agreement_id',
+  placement: 'id,sponsor_id,asset_id,surface,mode,format_ids,starts_at,ends_at,enabled,priority,agreement_id,home_slot',
 } as const;
 const id = uuid.optional();
 const date = z.iso.datetime({ offset: true }).nullable();
@@ -40,13 +41,18 @@ const edit = z.discriminatedUnion('entity', [
   z.object({ entity: z.literal('asset'), data: z.object({
     id, sponsor_id: uuid, name, kind: z.enum(['graphic', 'spot']), url: httpsUrl,
   }).refine(({ url, kind }) => isSponsorMediaUrl(url, kind), { path: ['url'] }) }),
+  z.object({ entity: z.literal('home_slot'), data: z.object({
+    slot: homeSlot, strategy: z.enum(['fixed', 'rotate']), fixed_placement_id: uuid.nullable(),
+  }).refine(data => data.strategy === 'fixed' || data.fixed_placement_id === null) }),
   z.object({ entity: z.literal('placement'), data: z.object({
     id, sponsor_id: uuid, asset_id: uuid.nullable(), agreement_id: uuid.nullish(),
-    surface: z.enum(['home', 'pills', 'video']), mode: z.enum(['card', 'logo', 'preroll']),
+    surface: z.enum(['home', 'pills', 'video']), home_slot: homeSlot.nullish(), mode: z.enum(['card', 'logo', 'preroll']),
     format_ids: z.array(z.string().min(1).max(150)).max(100).transform((values) => [...new Set(values)]),
     starts_at: date, ends_at: date, enabled: z.boolean(), priority: z.number().int().min(0).max(1000),
   }).refine((value) => {
     if (value.starts_at && value.ends_at && Date.parse(value.starts_at) >= Date.parse(value.ends_at)) return false;
+    if (value.home_slot && value.surface !== 'home') return false;
+    if (value.home_slot === 'before_stories' && value.mode !== 'card') return false;
     if (value.surface === 'video') return value.mode === 'preroll' && !!value.asset_id;
     return !value.format_ids.length && (value.mode === 'card' ? !!value.asset_id : value.mode === 'logo' && !value.asset_id);
   }) }),
@@ -67,19 +73,21 @@ export async function GET(request: Request) {
   const denied = await requireMediaAdmin(request);
   if (denied) return denied;
   if (!supabaseServer) return error('Archivio sponsor non disponibile', 503);
-  const [sponsors, assets, placements, formats] = await Promise.all([
+  const [sponsors, assets, placements, formats, homeSlots] = await Promise.all([
     supabaseServer.from(tables.sponsor).select(fields.sponsor).order('name'),
     supabaseServer.from(tables.asset).select(fields.asset).order('name'),
     supabaseServer.from(tables.placement).select(fields.placement).order('priority', { ascending: false }).order('id'),
     supabaseServer.from('content_formats').select('id,title').order('title'),
+    supabaseServer.from('home_sponsor_slots').select('slot,strategy,fixed_placement_id'),
   ]);
-  for (const result of [sponsors, assets, placements, formats]) {
+  for (const result of [sponsors, assets, placements, formats, homeSlots]) {
     if (result.error) return databaseError(result.error);
   }
   return NextResponse.json({
     sponsors: sponsors.data ?? [],
     assets: assets.data ?? [],
     placements: placements.data ?? [],
+    homeSlots: homeSlots.data ?? [],
     formats: (formats.data ?? []).map(({ id, title }) => ({ id, name: title })),
   }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
@@ -92,6 +100,30 @@ export async function POST(request: Request) {
   if (!parsed.success) return error('Controlla i campi, gli allegati e le date.', 400);
 
   const input = parsed.data;
+  if (input.entity === 'home_slot') {
+    const { slot, fixed_placement_id } = input.data;
+    if (fixed_placement_id) {
+      const otherSlot = slot === 'before_replay' ? 'before_stories' : 'before_replay';
+      const [selected, other] = await Promise.all([
+        supabaseServer.from(tables.placement).select('sponsor_id')
+          .eq('home_slot', slot).eq('id', fixed_placement_id).maybeSingle(),
+        supabaseServer.from('home_sponsor_slots')
+          .select('pinned:sponsor_placements!home_sponsor_slot_pin(sponsor_id)')
+          .eq('slot', otherSlot).maybeSingle(),
+      ]);
+      if (selected.error) return databaseError(selected.error);
+      if (other.error) return databaseError(other.error);
+      if (!selected.data) return error('Scegli un posizionamento di questo spazio.', 400);
+      const pinned = other.data?.pinned;
+      const otherSponsorId = (Array.isArray(pinned) ? pinned[0] : pinned)?.sponsor_id;
+      if (otherSponsorId === selected.data.sponsor_id) {
+        return error('Questo sponsor è già fisso nell’altro spazio Home.', 409);
+      }
+    }
+    const { error: saveError } = await supabaseServer.from('home_sponsor_slots').upsert(input.data);
+    if (saveError) return databaseError(saveError);
+    return NextResponse.json({ slot, appRefreshed: await revalidateAppContent() });
+  }
   if (input.entity === 'placement') {
     const placement = input.data;
     if (placement.agreement_id) {
