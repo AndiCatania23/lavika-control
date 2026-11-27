@@ -18,7 +18,7 @@ const SURFACES = {
 
 const SLOTS = {
   home: { icon: House, description: 'Tra In evidenza e Replay, oppure logo sul video in evidenza.' },
-  pills: { icon: Zap, description: 'Dopo la prima Pill, oppure logo sulla card editoriale.' },
+  pills: { icon: Zap, description: 'Dopo il carosello Flash e prima di Numeri, oppure logo sulla card editoriale.' },
   video: { icon: Play, description: 'Mini spot prima della puntata, per tutti o alcuni format.' },
 } satisfies Record<keyof typeof SURFACES, { icon: typeof House; description: string }>;
 
