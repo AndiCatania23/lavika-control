@@ -19,9 +19,9 @@ const httpsUrl = z.url({ protocol: /^https$/ }).max(2048)
 const entity = z.enum(['sponsor', 'asset', 'placement']);
 const tables = { sponsor: 'sponsors', asset: 'sponsor_assets', placement: 'sponsor_placements' } as const;
 const fields = {
-  sponsor: 'id,name,website_url,logo_url,enabled',
+  sponsor: 'id,name,website_url,logo_url,enabled,legal_name,contact_name,email,phone,tax_id,billing_address',
   asset: 'id,sponsor_id,name,kind,url',
-  placement: 'id,sponsor_id,asset_id,surface,mode,format_ids,starts_at,ends_at,enabled,priority',
+  placement: 'id,sponsor_id,asset_id,surface,mode,format_ids,starts_at,ends_at,enabled,priority,agreement_id',
 } as const;
 const id = uuid.optional();
 const date = z.iso.datetime({ offset: true }).nullable();
@@ -30,12 +30,18 @@ const edit = z.discriminatedUnion('entity', [
     id, name, website_url: httpsUrl.nullable(),
     logo_url: httpsUrl.refine((value) => isSponsorMediaUrl(value, 'logo')).nullable(),
     enabled: z.boolean(),
+    legal_name: z.string().trim().max(180).nullish(),
+    contact_name: z.string().trim().max(180).nullish(),
+    email: z.email().max(254).nullish(),
+    phone: z.string().trim().max(80).nullish(),
+    tax_id: z.string().trim().max(80).nullish(),
+    billing_address: z.string().trim().max(400).nullish(),
   }) }),
   z.object({ entity: z.literal('asset'), data: z.object({
     id, sponsor_id: uuid, name, kind: z.enum(['graphic', 'spot']), url: httpsUrl,
   }).refine(({ url, kind }) => isSponsorMediaUrl(url, kind), { path: ['url'] }) }),
   z.object({ entity: z.literal('placement'), data: z.object({
-    id, sponsor_id: uuid, asset_id: uuid.nullable(),
+    id, sponsor_id: uuid, asset_id: uuid.nullable(), agreement_id: uuid.nullish(),
     surface: z.enum(['home', 'pills', 'video']), mode: z.enum(['card', 'logo', 'preroll']),
     format_ids: z.array(z.string().min(1).max(150)).max(100).transform((values) => [...new Set(values)]),
     starts_at: date, ends_at: date, enabled: z.boolean(), priority: z.number().int().min(0).max(1000),
@@ -75,7 +81,7 @@ export async function GET(request: Request) {
     assets: assets.data ?? [],
     placements: placements.data ?? [],
     formats: (formats.data ?? []).map(({ id, title }) => ({ id, name: title })),
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(request: Request) {
@@ -88,6 +94,15 @@ export async function POST(request: Request) {
   const input = parsed.data;
   if (input.entity === 'placement') {
     const placement = input.data;
+    if (placement.agreement_id) {
+      const { data, error: lookupError } = await supabaseServer.from('sponsor_agreements')
+        .select('coverage,status').eq('id', placement.agreement_id).eq('sponsor_id', placement.sponsor_id).maybeSingle();
+      if (lookupError) return databaseError(lookupError);
+      const key = placement.surface === 'video' ? 'video_spot' : `${placement.surface}_${placement.mode}`;
+      if (!data || data.status !== 'confirmed' || !data.coverage.includes(key)) {
+        return error('Scegli un accordo confermato che copra questo spazio.', 400);
+      }
+    }
     if (placement.format_ids.length) {
       const { data, error: lookupError } = await supabaseServer.from('content_formats')
         .select('id').in('id', placement.format_ids);
@@ -119,6 +134,12 @@ export async function DELETE(request: Request) {
   const type = entity.safeParse(search.get('entity'));
   const record = uuid.safeParse(search.get('id'));
   if (!type.success || !record.success) return error('Identificativo non valido', 400);
+  if (type.data === 'sponsor') {
+    const { data, error: lookupError } = await supabaseServer.from('sponsor_agreements')
+      .select('id').eq('sponsor_id', record.data).limit(1);
+    if (lookupError) return databaseError(lookupError);
+    if (data.length) return error('Lo sponsor ha accordi registrati. Puoi disattivarlo dalla sua scheda.', 409);
+  }
   const result = await supabaseServer.from(tables[type.data]).delete().eq('id', record.data).select('id').maybeSingle();
   if (result.error) return databaseError(result.error);
   if (!result.data) return error('Record non trovato', 404);

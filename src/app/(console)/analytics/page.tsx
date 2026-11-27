@@ -1,12 +1,24 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { SectionHeader } from '@/components/SectionHeader';
+import { SponsorRevenue } from './SponsorRevenue';
 import { Users, DollarSign, FileText, HardDrive, RefreshCw, Film, ImageIcon, Layers, Activity, Eye, ChevronLeft } from 'lucide-react';
 
 type Tab = 'users' | 'revenue' | 'content' | 'traffic';
+
+function AnalyticsTabFromUrl({ onChange }: { onChange: (tab: Tab) => void }) {
+  const tab = useSearchParams().get('tab');
+
+  useEffect(() => {
+    onChange(tab === 'revenue' || tab === 'content' || tab === 'traffic' ? tab : 'users');
+  }, [tab, onChange]);
+
+  return null;
+}
 
 interface OverviewKpi {
   key: string;
@@ -246,6 +258,15 @@ function ComparisonCard({
 
 export default function AnalyticsPage() {
   const [activeTab, setActiveTab] = useState<Tab>('users');
+
+  function selectTab(tab: Tab) {
+    const url = new URL(window.location.href);
+    if (tab === 'users') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', tab);
+    window.history.replaceState(null, '', url);
+    setActiveTab(tab);
+  }
+
   const [overviewKpis, setOverviewKpis] = useState<OverviewKpi[]>([]);
   const [r2Summary, setR2Summary] = useState<R2Summary>(emptyR2Summary);
   const [r2Loading, setR2Loading] = useState(false);
@@ -600,6 +621,9 @@ export default function AnalyticsPage() {
 
   return (
     <div className="space-y-6">
+      <Suspense fallback={null}>
+        <AnalyticsTabFromUrl onChange={setActiveTab} />
+      </Suspense>
       <Link href="/dashboard" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start', display: 'inline-flex' }}>
         <ChevronLeft className="w-4 h-4" /> Oggi
       </Link>
@@ -610,7 +634,8 @@ export default function AnalyticsPage() {
           {tabs.map(tab => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              aria-pressed={activeTab === tab.id}
+              onClick={() => selectTab(tab.id)}
               className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs sm:text-sm font-medium transition-colors ${
                 activeTab === tab.id
                   ? 'bg-background text-foreground shadow-sm'
@@ -671,6 +696,8 @@ export default function AnalyticsPage() {
           </div>
         </div>
       )}
+
+      {activeTab === 'revenue' && <SponsorRevenue />}
 
       {activeTab === 'traffic' && (
         <div className="space-y-4">

@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   Flag,
   Megaphone,
+  Handshake,
   ShieldCheck,
 } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
@@ -32,17 +33,17 @@ import { getNotificationsData, AppNotification, getGlobalSearchData, GlobalSearc
 
 /* ==================================================================
    NAVIGATION model
-   6 aree macro: Oggi · Editoriale · Social · Sync & Jobs · Utenti · Notifiche
-   - Bottom nav mobile mostra le 5 più usate (Notifiche è desktopOnly: accessibile
+   7 aree macro: Oggi · Editoriale · Sponsor · Social · Sync & Jobs · Utenti · Notifiche
+   - Bottom nav mobile mostra 6 aree (Notifiche è desktopOnly: accessibile
      tramite bell-icon nel topbar mobile)
-   - Sidebar desktop mostra tutte e 6, con sub-voci espanse sotto area attiva
+   - Sidebar desktop mostra tutte le aree, con sub-voci espanse sotto area attiva
    - Tap su mobile su area con subItems apre bottom-sheet
    - Click desktop su area senza subItems naviga, con subItems naviga al primo
      (l'area resta evidenziata e le sub-voci sono già visibili)
    (Shop, Segnalazioni, Settings restano raggiungibili dal Search palette)
    ================================================================== */
 
-type NavAreaKey = 'oggi' | 'editoriale' | 'sync' | 'utenti' | 'social' | 'notifiche';
+type NavAreaKey = 'oggi' | 'editoriale' | 'sponsor' | 'sync' | 'utenti' | 'social' | 'notifiche';
 
 interface SubNavItem {
   href: string;
@@ -78,6 +79,10 @@ const AREAS: NavArea[] = [
       { href: '/content/formats', label: 'Format & Source' },
       { href: '/home-schedule',   label: 'Home Schedule' },
     ],
+  },
+  {
+    key: 'sponsor', href: '/sponsors', label: 'Sponsor', icon: Handshake,
+    matchPrefixes: ['/sponsors'],
   },
   {
     key: 'social', href: '/social', label: 'Social', icon: Megaphone,
@@ -447,6 +452,7 @@ const QUICK_ITEMS: Array<{ id: string; href: string; title: string; icon: typeof
   { id: 'p13', href: '/analytics',       title: 'Analytics complete',   icon: LayoutDashboard },
   { id: 'p14', href: '/settings',        title: 'Impostazioni',         icon: Settings },
   { id: 'p15', href: '/ops',             title: 'Operations cockpit',   icon: ShieldCheck },
+  { id: 'sponsors', href: '/sponsors',   title: 'Sponsor e accordi',     icon: Handshake },
 ];
 
 function SubmenuSheet({ area, pathname, onClose }: { area: NavArea; pathname: string; onClose: () => void }) {
