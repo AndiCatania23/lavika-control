@@ -107,7 +107,7 @@ export async function plan(pill, photos, images, previous, brief) {
       const child = execFile(
         cli,
         args,
-        { cwd: dir, env: cleanEnv, timeout: 330000, maxBuffer: 5000000 },
+        { cwd: dir, env: cleanEnv, timeout: research ? 150000 : 240000, maxBuffer: 5000000 },
         (e, out, err) => {
           if (e) {
             console.error(

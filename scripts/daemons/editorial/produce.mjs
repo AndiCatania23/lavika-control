@@ -34,7 +34,14 @@ export async function produce(pill, step) {
   const dir = await mkdtemp(join(tmpdir(), 'lavika-proof-'));
   try {
     await step('Ricerca online e taglio editoriale');
-    const brief = await plan(pill, null, []);
+    const brief = await plan(pill, null, []).catch(error => {
+      if (!error.message.startsWith('Sessione editoriale interrotta')) throw error;
+      return {
+        subjects: [], articles: [],
+        risks: 'Ricerca web incompleta. Verifica gli ultimi aggiornamenti della Pill prima di approvare.',
+        sequence: 'Scegli il taglio dalla Pill. Usa solo i fatti riferiti dalla Pill e controlla la pertinenza delle foto di archivio.'
+      };
+    });
     await step('Confronto delle fotografie');
     const photos = await collect(pill, brief);
     const meta = photos.map(({ meta }, i) => ({ id: i + 1, ...meta }));
