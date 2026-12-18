@@ -1,3 +1,4 @@
+import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 import { deleteAssetsFromUrls } from '@/lib/social/r2Cleanup';
@@ -103,6 +104,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
+  const denied = await editorialGuard(req, 'draft_id', id);
+  if (denied) return denied;
   const body = await req.json().catch(() => null) as { action?: ApprovalAction } | null;
   if (body?.action !== 'approve' && body?.action !== 'reject') {
     return NextResponse.json({ error: 'Azione non valida' }, { status: 400 });
@@ -146,6 +149,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
+  const denied = await editorialGuard(_req, 'draft_id', id);
+  if (denied) return denied;
 
   // Collect asset URLs to cleanup
   const { data: vs } = await supabaseServer

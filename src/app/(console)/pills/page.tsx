@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EditorialCarousel } from '@/components/EditorialCarousel';
 import { ModalConfirm } from '@/components/ModalConfirm';
 import { getPills, createPill, updatePill, deletePill } from '@/lib/data';
 import type { Pill } from '@/lib/data';
@@ -280,6 +281,8 @@ function PillDetail({
           <img src={pill.image_url} alt="" className="w-full rounded-[var(--r)] mt-3" style={{ maxHeight: 260, objectFit: 'cover' }} />
         )}
       </div>
+
+      <EditorialCarousel key={pill.id} pillId={pill.id} />
 
       {/* Metrics grid */}
       <div className="grid grid-cols-3 gap-2">

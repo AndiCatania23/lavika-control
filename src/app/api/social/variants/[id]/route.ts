@@ -1,3 +1,4 @@
+import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 import { deleteAssetFromUrl } from '@/lib/social/r2Cleanup';
@@ -11,6 +12,8 @@ const EDITABLE_FIELDS = new Set(['caption', 'hashtags', 'scheduled_at', 'status'
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
+  const denied = await editorialGuard(req, 'id', id);
+  if (denied) return denied;
   const body = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
 
@@ -40,6 +43,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
+  const denied = await editorialGuard(_req, 'id', id);
+  if (denied) return denied;
 
   // Read variant to get asset_url + draft_id
   const { data: variant } = await supabaseServer
@@ -54,7 +59,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   // 1. Delete R2 asset (best-effort, non bloccante)
   let r2Result = null;
-  if (variant.asset_url) {
+  if (variant.asset_url && !variant.asset_url.includes('/social/editorial/')) {
     r2Result = await deleteAssetFromUrl(variant.asset_url);
   }
 

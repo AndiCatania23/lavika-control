@@ -1,3 +1,4 @@
+import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 import {
@@ -57,6 +58,8 @@ function getPublicAssetUrl(req: Request, variantId: string, assetUrl: string): s
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
+  const denied = await editorialGuard(req, 'id', id);
+  if (denied) return denied;
 
   const { data: variant, error: vErr } = await supabaseServer
     .from('social_variants')

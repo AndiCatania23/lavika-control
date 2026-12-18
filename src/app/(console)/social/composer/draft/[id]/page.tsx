@@ -1,6 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import { supabase } from '@/lib/supabaseClient';
+
+async function socialRequest(url: string, init: RequestInit) {
+  const { data } = await supabase.auth.getSession();
+  const headers = new Headers(init.headers);
+  if (data.session) headers.set('Authorization', 'Bearer ' + data.session.access_token);
+  return fetch(url, { ...init, headers });
+}
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
@@ -20,7 +28,7 @@ interface Variant {
   /** Array URLs per carousel multi-slide. NULL per asset single. */
   asset_urls: string[] | null;
   asset_type: 'image' | 'video' | 'album' | null;
-  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number } | null;
+  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { angle:string; review:string; sources:{credit:string;page:string|null}[] } } | null;
   scheduled_at: string | null;
   published_at: string | null;
   external_post_id: string | null;
@@ -89,7 +97,7 @@ export default function DraftPreviewPage() {
     if (action === 'reject' && !confirm('Scartare questo pacchetto? Non verrà pubblicato.')) return;
     setApprovalAction(action);
     try {
-      const response = await fetch(`/api/social/drafts/${draftId}`, {
+      const response = await socialRequest(`/api/social/drafts/${draftId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
       });
       const result = await response.json() as { error?: string };
@@ -107,7 +115,7 @@ export default function DraftPreviewPage() {
     if (!confirm(`Eliminare l'intero pacchetto "${data?.draft.title}" e tutti gli asset R2?`)) return;
     setDeletingDraft(true);
     try {
-      const r = await fetch(`/api/social/drafts/${draftId}`, { method: 'DELETE' });
+      const r = await socialRequest(`/api/social/drafts/${draftId}`, { method: 'DELETE' });
       if (!r.ok) throw new Error((await r.json()).error || `HTTP ${r.status}`);
       router.push('/social/drafts');
     } catch (err) {
@@ -118,7 +126,7 @@ export default function DraftPreviewPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/social/drafts/${draftId}`, { cache: 'no-store' });
+      const res = await socialRequest(`/api/social/drafts/${draftId}`, { cache: 'no-store' });
       const json = await res.json() as DraftResponse | { error: string };
       if (!res.ok) {
         setError((json as { error: string }).error || `HTTP ${res.status}`);
@@ -175,6 +183,7 @@ export default function DraftPreviewPage() {
   }
 
   const { draft, variants, source } = data;
+  const editorial = variants[0]?.asset_meta?.editorial;
   const sourceImage = source?.image_url ?? source?.thumbnail_url;
   const isApproved = Boolean(draft.approved_at) || draft.status === 'approved';
 
@@ -208,6 +217,14 @@ export default function DraftPreviewPage() {
         </p>
       </div>
 
+      {editorial && <section className="card card-body vstack-tight">
+        <h3>Controllo editoriale</h3>
+        <p>{editorial.angle}</p>
+        {editorial.review && <p className="typ-caption">{editorial.review}</p>}
+        <details><summary>Fonti fotografiche</summary>
+          {editorial.sources?.map((s,i)=><p key={i}>{s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}</p>)}
+        </details>
+      </section>}
       {draft.requires_approval && draft.status !== 'cancelled' && (
         <section className="card card-body" aria-labelledby="approval-title" style={{ borderColor: isApproved ? 'color-mix(in oklab, var(--ok) 35%, transparent)' : 'color-mix(in oklab, var(--accent-raw) 35%, transparent)' }}>
           <div className="flex items-start gap-3 flex-wrap">
@@ -279,7 +296,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
     setSavingCaption(true);
     setActionError(null);
     try {
-      const r = await fetch(`/api/social/variants/${variant.id}`, {
+      const r = await socialRequest(`/api/social/variants/${variant.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ caption: captionDraft }),
       });
@@ -298,7 +315,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
     setPublishing(true);
     setActionError(null);
     try {
-      const r = await fetch(`/api/social/variants/${variant.id}/publish`, { method: 'POST' });
+      const r = await socialRequest(`/api/social/variants/${variant.id}/publish`, { method: 'POST' });
       const data = await r.json() as { ok: boolean; error?: string };
       if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
       onChanged();
@@ -313,7 +330,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
     if (!confirm('Rimuovere questa variante dal pacchetto?')) return;
     setDeleting(true);
     try {
-      const r = await fetch(`/api/social/variants/${variant.id}`, { method: 'DELETE' });
+      const r = await socialRequest(`/api/social/variants/${variant.id}`, { method: 'DELETE' });
       if (!r.ok) throw new Error((await r.json()).error || `HTTP ${r.status}`);
       onChanged();
     } catch (err) {
