@@ -263,3 +263,18 @@ test('Solo un contesto pertinente già indicato può sostituire una foto esterna
     false,
   );
 });
+test('Il nome del club non è un cognome da cercare nel file', () => {
+  const photos = ['training.jpg', 'perth-glory.jpg'].map((file) => ({
+    meta: { club: 'Perth Glory', file },
+  }));
+  validate(
+    {
+      ...plan,
+      slides: [
+        { ...cover, title: 'Perth Glory' },
+        { ...end, title: 'Il punto' },
+      ],
+    },
+    photos,
+  );
+});

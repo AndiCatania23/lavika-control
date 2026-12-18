@@ -37,7 +37,11 @@ export function validate(p, photos, beats) {
       if (!photos[s.photo - 1] || used.has(s.photo))
         throw Error('Fotografia mancante o ripetuta');
       const names = s.title.toLowerCase().match(/[a-zà-ÿ]{5,}/g) || [];
+      // The archive already establishes the club, even for generic filenames.
+      const clubWords =
+        photos[s.photo - 1].meta?.club?.toLowerCase().split(/\s+/) || [];
       for (const name of names) {
+        if (clubWords.includes(name)) continue;
         const matches = (x) => x.meta?.file?.toLowerCase().includes(name);
         if (photos.some(matches) && !matches(photos[s.photo - 1]))
           throw Error(
