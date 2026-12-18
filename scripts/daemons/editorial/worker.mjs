@@ -1,6 +1,7 @@
+import { uploadSlides } from './upload.mjs';
 import { createClient } from '@supabase/supabase-js';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import sharp from 'sharp';
+import { S3Client } from '@aws-sdk/client-s3';
+
 import { produce } from './produce.mjs';
 const env = process.env;
 const db = createClient(
@@ -47,29 +48,22 @@ async function run() {
       .eq('id', id)
       .single();
     if (error) throw error;
-    const { files, plan } = await produce(pill, step);
+    const recent = await db
+      .from('social_variants')
+      .select('signature:asset_meta->editorial->>signature')
+      .eq('platform', 'instagram')
+      .eq('format', 'carousel')
+      .eq('asset_meta->>recipe', 'editorial_v1')
+      .order('created_at', { ascending: false })
+      .limit(3);
+    const { files, plan } = await produce(
+      pill,
+      step,
+      (recent.data || []).map((r) => r.signature).filter(Boolean),
+    );
     await step('Verifica delle immagini caricate');
-    const urls = [];
-    for (const [i, Body] of files.entries()) {
-      const Key =
-        'social/editorial/' + id + '/' + job.lease + '/' + (i + 1) + '.jpg';
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: 'lavika-media',
-          Key,
-          Body,
-          ContentType: 'image/jpeg',
-        }),
-      );
-      const url = 'https://media.lavikasport.app/' + Key;
-      const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
-      if (!r.ok) throw Error('Immagine non disponibile');
-      const bytes = Buffer.from(await r.arrayBuffer());
-      const m = await sharp(bytes).metadata();
-      if (!Body.equals(bytes) || m.width !== 1080 || m.height !== 1350)
-        throw Error('File non conforme');
-      urls.push(url);
-    }
+    const { urls, previews } = await uploadSlides(s3, id, job.lease, files);
+    plan.previews = previews;
     await step('Consegna al Composer');
     const result = await db.rpc('finish_editorial_carousel', {
       p_id: id,
@@ -82,7 +76,7 @@ async function run() {
     console.log('Bozza', result.data);
   } catch (e) {
     const message =
-      /^(Archivio fotografico|Nessuna foto nuova|Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
+      /^(Archivio fotografico|Servono almeno due|Nessuna foto nuova|Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
         e.message,
       )
         ? e.message.slice(0, 145)

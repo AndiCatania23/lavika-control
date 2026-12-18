@@ -28,7 +28,7 @@ interface Variant {
   /** Array URLs per carousel multi-slide. NULL per asset single. */
   asset_urls: string[] | null;
   asset_type: 'image' | 'video' | 'album' | null;
-  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { angle:string; review:string; sources:{credit:string;page:string|null}[] } } | null;
+  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { angle:string; review:string; previews?:string[]; audit?:{scores:Record<string,number>}; sources:{credit:string;page:string|null;author?:string;rights?:string;width?:number;height?:number}[] } } | null;
   scheduled_at: string | null;
   published_at: string | null;
   external_post_id: string | null;
@@ -91,6 +91,7 @@ export default function DraftPreviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingDraft, setDeletingDraft] = useState(false);
+  const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [approvalAction, setApprovalAction] = useState<'approve' | 'reject' | null>(null);
 
   const updateApproval = async (action: 'approve' | 'reject') => {
@@ -98,7 +99,7 @@ export default function DraftPreviewPage() {
     setApprovalAction(action);
     try {
       const response = await socialRequest(`/api/social/drafts/${draftId}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, rightsConfirmed }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
@@ -184,6 +185,7 @@ export default function DraftPreviewPage() {
 
   const { draft, variants, source } = data;
   const editorial = variants[0]?.asset_meta?.editorial;
+  const verifyRights = editorial?.sources?.some(s => s.rights === 'da_verificare');
   const sourceImage = source?.image_url ?? source?.thumbnail_url;
   const isApproved = Boolean(draft.approved_at) || draft.status === 'approved';
 
@@ -221,9 +223,11 @@ export default function DraftPreviewPage() {
         <h3>Controllo editoriale</h3>
         <p>{editorial.angle}</p>
         {editorial.review && <p className="typ-caption">{editorial.review}</p>}
-        <details><summary>Fonti fotografiche</summary>
-          {editorial.sources?.map((s,i)=><p key={i}>{s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}</p>)}
+        <details><summary>Foto e diritti · solo per la redazione</summary>
+          {editorial.sources?.map((s,i)=><p key={i}>{i+1}. {s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}{s.author && ' · '+s.author}{s.width && s.height ? ' · '+s.width+' × '+s.height : ''}{s.rights==='da_verificare' && ' · Diritti da verificare'}</p>)}
         </details>
+        {editorial.audit && <details><summary>Valutazione AI della bozza iniziale</summary><p className="typ-caption">{Object.entries(editorial.audit.scores).map(([k,v])=>k+' '+v+'/10').join(' · ')}</p></details>}
+        {verifyRights && !isApproved && <label className="typ-caption"><input type="checkbox" checked={rightsConfirmed} onChange={e=>setRightsConfirmed(e.target.checked)} /> Ho verificato i diritti d’uso e gli eventuali obblighi di credito delle foto.</label>}
       </section>}
       {draft.requires_approval && draft.status !== 'cancelled' && (
         <section className="card card-body" aria-labelledby="approval-title" style={{ borderColor: isApproved ? 'color-mix(in oklab, var(--ok) 35%, transparent)' : 'color-mix(in oklab, var(--accent-raw) 35%, transparent)' }}>
@@ -237,7 +241,7 @@ export default function DraftPreviewPage() {
             </div>
             {!isApproved && (
               <div className="flex gap-2 flex-wrap w-full sm:w-auto">
-                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null} onClick={() => updateApproval('approve')}>
+                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null || (verifyRights && !rightsConfirmed)} onClick={() => updateApproval('approve')}>
                   {approvalAction === 'approve' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Approva
                 </button>
                 <button className="btn btn-ghost btn-sm grow sm:grow-0" disabled={approvalAction !== null} onClick={() => updateApproval('reject')} style={{ color: 'var(--danger)' }}>
@@ -288,6 +292,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
   /** Carousel slide navigation (per asset_urls multi-image) */
   const [slideIdx, setSlideIdx] = useState(0);
   const slides = variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
+  const webPreview = variant.asset_meta?.editorial?.previews?.[slideIdx];
   const displayedAssetUrl = slides ? slides[slideIdx] : variant.asset_url;
 
   const captionDirty = captionDraft !== (variant.caption ?? '');
@@ -371,7 +376,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
         }}>
           {displayedAssetUrl && isImage && (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={displayedAssetUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <img key={displayedAssetUrl} src={webPreview || displayedAssetUrl} onError={e=>{if(webPreview && e.currentTarget.src===webPreview)e.currentTarget.src=displayedAssetUrl}} alt={slides ? "Slide "+(slideIdx+1)+" di "+slides.length : ""} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           )}
           {displayedAssetUrl && isVideo && (
             <video

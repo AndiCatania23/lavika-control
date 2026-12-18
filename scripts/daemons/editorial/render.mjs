@@ -17,7 +17,7 @@ GlobalFonts.registerFromPath(
 const logo = await loadImage(
   path('../../../public/brand/logo/lavika-wordmark-white.png'),
 );
-const badges = await loadImage(path('./badges.png'));
+
 const W = 1080,
   H = 1350,
   clamp = (n, a, b) => Math.max(a, Math.min(n, b));
@@ -56,55 +56,69 @@ function fade(g, x, y, x2, y2, stops) {
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
 }
-export async function render(s, i, total, photos) {
+export async function render(s, i, total, photos, format = 'jpeg') {
   const c = createCanvas(W, H),
     g = c.getContext('2d');
   const end = i === total - 1,
-    photo = !end && photos[s.photo - 1],
+    photo = photos[s.photo - 1],
     left = photo && s.layout === 'left',
     top = photo && s.layout === 'top';
   g.fillStyle = '#061428';
   g.fillRect(0, 0, W, H);
-  if (photo) {
-    const im = await loadImage(photo.data),
-      scale =
-        Math.max(W / im.width, H / im.height) * [1, 1.24, 1.53][s.crop ?? 0];
-    const w = im.width * scale,
-      h = im.height * scale;
-    const x = clamp(
-        (left ? 0.79 : i === 0 ? 0.59 : 0.5) * W - (w * s.focusX) / 100,
-        W - w,
-        0,
-      ),
-      y = clamp((top ? 0.7 : 0.2) * H - (h * s.focusY) / 100, H - h, 0);
-    g.drawImage(im, x, y, w, h);
-    fade(g, 0, 0, 0, 220, [
-      [0, 0.36],
-      [1, 0],
-    ]);
-    fade(g, 0, H, 0, H - 165, [
-      [0, 0.82],
-      [1, 0],
-    ]);
-  } else {
-    const grad = g.createRadialGradient(65, 0, 0, 65, 0, 1190);
-    grad.addColorStop(0, '#112947');
-    grad.addColorStop(0.85, '#041020');
-    grad.addColorStop(1, '#030e1e');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, W, H);
-    for (const [offset, color] of [
-      [35, '#155491'],
-      [65, '#ba1737'],
-    ]) {
-      g.strokeStyle = color;
-      g.lineWidth = 4;
-      g.beginPath();
-      g.moveTo(0, offset);
-      g.lineTo(offset, 0);
-      g.stroke();
-    }
+  if (!photo) throw Error('Fotografia mancante nella slide ' + (i + 1));
+  const source = sharp(photo.data, { limitInputPixels: 40000000 }).autoOrient();
+  const m = await source.metadata();
+  const { width: iw, height: ih } = m.autoOrient ?? m;
+  if (iw < 1080 || ih < 1000)
+    throw Error('Fotografia insufficiente per il formato mobile');
+  // Keep the original pixels. A shorter landscape image dissolves into the text area.
+  const frameH = Math.min(H, ih);
+  const scale = Math.min(
+    1,
+    Math.max(W / iw, frameH / ih) * [1, 1.24, 1.53][s.crop ?? 0],
+  );
+  const cw = Math.min(iw, Math.round(W / scale)),
+    ch = Math.min(ih, Math.round(frameH / scale));
+  const cropX = clamp(
+    Math.round(
+      (iw * s.focusX) / 100 - (left ? 0.79 : i === 0 ? 0.56 : 0.5) * cw,
+    ),
+    0,
+    iw - cw,
+  );
+  const cropY = clamp(
+    Math.round((ih * s.focusY) / 100 - (top ? 0.72 : 0.27) * ch),
+    0,
+    ih - ch,
+  );
+  const pixels = await source
+    .extract({ left: cropX, top: cropY, width: cw, height: ch })
+    .resize(W, frameH, { kernel: sharp.kernel.lanczos3 })
+    .linear(top ? 1.035 : 1, top ? 4 : 0)
+    .png()
+    .toBuffer();
+  const offset = top ? H - frameH : 0;
+  g.drawImage(await loadImage(pixels), 0, offset);
+  if (frameH < H) {
+    if (top)
+      fade(g, 0, offset, 0, offset + 320, [
+        [0, 1],
+        [1, 0],
+      ]);
+    else
+      fade(g, 0, frameH, 0, frameH - 320, [
+        [0, 1],
+        [1, 0],
+      ]);
   }
+  fade(g, 0, 0, 0, 240, [
+    [0, 0.74],
+    [1, 0],
+  ]);
+  fade(g, 0, H, 0, H - 165, [
+    [0, 0.82],
+    [1, 0],
+  ]);
   g.textBaseline = 'top';
   const width = left ? 600 : 946;
   const title = block(
@@ -148,16 +162,10 @@ export async function render(s, i, total, photos) {
     1.23,
   );
   const height = label.height + title.height + italic.height + body.height + 4;
-  const maxY = end ? 820 : 1255;
+  const maxY = end ? 1125 : 1255;
   if (height > maxY - 134)
     throw Error('Ridurre il testo della slide ' + (i + 1));
-  const start = end
-    ? Math.min(187, maxY - height)
-    : left || !photo
-      ? (H - height) / 2
-      : top
-        ? 160
-        : maxY - height;
+  const start = left ? (H - height) / 2 : top ? 160 : maxY - height;
   if (left)
     fade(g, 0, 0, 960, 0, [
       [0, 0.99],
@@ -165,17 +173,17 @@ export async function render(s, i, total, photos) {
       [0.68, 0.64],
       [1, 0],
     ]);
-  else if (photo && top)
-    fade(g, 0, 0, 0, start + height + 230, [
+  else if (top)
+    fade(g, 0, 0, 0, start + height + 75, [
       [0, 0.96],
-      [0.67, 0.88],
+      [0.78, 0.81],
       [1, 0],
     ]);
-  else if (photo)
-    fade(g, 0, H, 0, start - 156, [
+  else
+    fade(g, 0, H, 0, start - (end ? 300 : 180), [
       [0, 1],
       [0.24, 0.93],
-      [0.66, 0.43],
+      [0.66, end ? 0.78 : 0.55],
       [1, 0],
     ]);
   g.fillStyle = '#fff';
@@ -184,7 +192,7 @@ export async function render(s, i, total, photos) {
   g.textAlign = 'right';
   g.fillText('0' + (i + 1) + '/0' + total, 1022, 52);
   g.textAlign = 'left';
-  const x = end ? 82 : 59;
+  const x = 59;
   g.shadowColor = 'rgba(0,0,0,0.28)';
   g.shadowBlur = 6;
   let y = start;
@@ -198,19 +206,17 @@ export async function render(s, i, total, photos) {
   y += italic.height + 12;
   body.draw(x, y);
   if (end) {
-    block(g, 'LEGGI LA PILL COMPLETA', 920, 87, 64, 'Lavika', 1).draw(x, 861);
-    block(g, 'Scarica gratis LAVIKA.', 920, 79, 50, 'LDisplay', 1).draw(x, 968);
-    block(g, 'L’app dei tifosi rossazzurri.', 910, 39, 35, 'LSerif', 1).draw(
-      x,
-      1059,
-    );
-    g.drawImage(badges, x, 1130, 618, 98);
-    g.font = 'italic 35px Times New Roman';
-    g.fillText('Link in bio', x, 1262);
+    const cta = s.cta?.trim() || 'Leggi la Pill su LAVIKA';
+    g.fillStyle = '#2671ce';
+    g.fillRect(x, 1180, 56, 5);
+    g.fillStyle = '#ef3e50';
+    g.fillRect(x + 56, 1180, 56, 5);
+    g.fillStyle = '#fff';
+    block(g, cta, 945, 44, 36, 'Arial', 1).draw(x, 1214);
   } else {
     g.font = '28px Arial';
     g.textAlign = 'right';
-    g.fillText('Scorri', 968, 1274);
+
     g.strokeStyle = '#fff';
     g.lineWidth = 2.6;
     g.beginPath();
@@ -221,7 +227,9 @@ export async function render(s, i, total, photos) {
     g.lineTo(1007, 1303);
     g.stroke();
   }
-  return sharp(c.toBuffer('image/png'))
-    .jpeg({ quality: 94, chromaSubsampling: '4:4:4' })
+  const png = c.toBuffer('image/png');
+  if (format === 'png') return png;
+  return sharp(png)
+    .jpeg({ quality: 96, chromaSubsampling: '4:4:4' })
     .toBuffer();
 }

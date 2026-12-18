@@ -109,20 +109,22 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const { id } = await params;
   const denied = await editorialGuard(req, 'draft_id', id);
   if (denied) return denied;
-  const body = await req.json().catch(() => null) as { action?: ApprovalAction } | null;
+  const body = await req.json().catch(() => null) as { rightsConfirmed?: boolean; action?: ApprovalAction } | null;
   if (body?.action !== 'approve' && body?.action !== 'reject') {
     return NextResponse.json({ error: 'Azione non valida' }, { status: 400 });
   }
 
   const [{ data: draft, error: draftError }, { data: variants, error: variantsError }] = await Promise.all([
     supabaseServer.from('social_drafts').select('id, status, requires_approval, approved_at').eq('id', id).single(),
-    supabaseServer.from('social_variants').select('status, asset_url, asset_urls').eq('draft_id', id),
+    supabaseServer.from('social_variants').select('status, asset_url, asset_urls, asset_meta').eq('draft_id', id),
   ]);
   if (draftError || !draft) return NextResponse.json({ error: `Draft non trovato: ${id}` }, { status: 404 });
   if (variantsError) return NextResponse.json({ error: variantsError.message }, { status: 500 });
 
   const now = new Date().toISOString();
   if (body.action === 'approve') {
+    if (variants?.some(v=>v.asset_meta?.editorial?.sources?.some((s:{rights?:string})=>s.rights==='da_verificare')) && body.rightsConfirmed!==true)
+      return NextResponse.json({error:'Verifica i diritti fotografici prima di approvare.'},{status:409});
     const validation = validateApproval(draft, variants ?? []);
     if (!validation.ok) return NextResponse.json({ error: validation.reason }, { status: 409 });
     const { data, error } = await supabaseServer.from('social_drafts').update({

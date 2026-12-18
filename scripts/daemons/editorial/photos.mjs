@@ -29,10 +29,21 @@ export function allowed(url) {
     return false;
   }
 }
-async function download(url, image = false, n = 0) {
+export function originalUrl(url) {
+  const u = new URL(url);
+  if (
+    u.hostname === 'perthglory.com.au' &&
+    u.pathname.startsWith('/wp-content/uploads/')
+  ) {
+    for (const k of ['w', 'h', 'crop', 'resize', 'fit', 'quality'])
+      u.searchParams.delete(k);
+  }
+  return u.href;
+}
+export async function download(url, image = false, n = 0) {
   if (!allowed(url) || n > 3) throw Error('Fonte non ammessa');
   const r = await fetch(url, {
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(image ? 18000 : 9000),
     redirect: 'manual',
     headers: {
       'user-agent': 'LAVIKA Editorial/1.0',
@@ -50,7 +61,7 @@ async function download(url, image = false, n = 0) {
   let size = 0;
   for await (const part of r.body) {
     size += part.length;
-    if (size > (image ? 11000000 : 2200000)) throw Error('File troppo grande');
+    if (size > (image ? 20000000 : 2200000)) throw Error('File troppo grande');
     parts.push(part);
   }
   const b = Buffer.concat(parts);
@@ -172,7 +183,7 @@ export async function collect(pill, brief, step = async () => {}) {
             .slice(0, 140) || '',
         credit,
         page,
-        rank: 10 - idx,
+        rank: 150 - idx,
       },
     ];
   });
@@ -200,36 +211,37 @@ export async function collect(pill, brief, step = async () => {}) {
     });
   const seen = new Set();
   const fetchPhoto = async (x) => {
-    const buffer = await download(x.url, true);
+    let original = originalUrl(x.url);
+    const buffer = await download(original, true).catch((err) => {
+      if (original === x.url) throw err;
+      original = x.url;
+      return download(x.url, true);
+    });
+
     const img = sharp(buffer, { limitInputPixels: 40000000 }).rotate();
     const m = await img.metadata();
     if (
-      m.width < 560 ||
-      m.height < 330 ||
+      (m.autoOrient ?? m).width < 1080 ||
+      (m.autoOrient ?? m).height < 1000 ||
       !['jpeg', 'webp', 'png', 'avif'].includes(m.format)
     )
       return;
     const fp = createHash('sha256').update(buffer).digest('hex');
     if (prior.digests.has(fp) || seen.has(fp)) return;
     seen.add(fp);
-    const data = await img
-      .resize({
-        width: 2200,
-        height: 2200,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 95 })
-      .toBuffer();
     return {
-      data,
+      data: buffer,
       meta: {
+        width: (m.autoOrient ?? m).width,
+        height: (m.autoOrient ?? m).height,
+        author: null,
+        rights: 'da_verificare',
         sha256: fp,
         scene: x.scene,
         file: x.url.split('/').pop().split('?')[0],
         credit: x.credit,
         page: x.page,
-        url: x.url,
+        url: original,
       },
     };
   };
@@ -245,9 +257,9 @@ export async function collect(pill, brief, step = async () => {}) {
     photos = candidates.filter((_, i) => used[i] === false);
     if (photos.length >= 8) break;
   }
-  if (!photos.length)
+  if (photos.length < 2)
     throw Error(
-      'Nessuna foto nuova disponibile. Cerca un altro scatto per la Pill e riprova.',
+      'Servono almeno due foto nuove ad alta risoluzione. Cerca un altro scatto per la Pill e riprova.',
     );
   return photos.slice(0, 18);
 }
