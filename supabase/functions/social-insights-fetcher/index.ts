@@ -19,7 +19,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { engagementRate, firstAvailableMetric, firstMetricValue, pipelineStatus, sumKnownMetrics, sumMetricValues } from "./metrics.ts";
 
-const META_GRAPH_VERSION = "v21.0";
+const META_GRAPH_VERSION = "v25.0";
 const META_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 const POSTS_LOOKBACK_DAYS = 14;
 const POSTS_LIMIT = 25;
@@ -52,12 +52,12 @@ function supabase() {
 
 async function fetchMeta(path: string, params: Record<string, string> = {}) {
   const u = new URL(`${META_BASE}${path}`);
-  u.searchParams.set("access_token", config().PAGE_TOKEN);
+
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  const r = await fetch(u);
+  const r = await fetch(u, { headers: { Authorization: "Bearer " + config().PAGE_TOKEN } });
   const json = await r.json().catch(() => ({}));
   if (!r.ok) {
-    throw new Error(`Meta ${path} ${r.status}: ${JSON.stringify(json)}`);
+    throw new Error(`Meta ${path} ${r.status}: ${String(json.error?.message ?? r.statusText).replace(/[\w-]{40,}/g, "[redacted]")}`);
   }
   return json;
 }
@@ -82,7 +82,7 @@ async function snapshotAccounts(): Promise<{ instagram: unknown; facebook: unkno
       fields: "followers_count,follows_count,media_count",
     });
 
-    // IG insights — period=day per ultimi 28d, sommiamo
+    // Per le metriche uniche usa il totale Meta dei 28 giorni.
     const since = Math.floor((Date.now() - 28 * 86_400_000) / 1000);
     const until = Math.floor(Date.now() / 1000);
 
@@ -99,7 +99,9 @@ async function snapshotAccounts(): Promise<{ instagram: unknown; facebook: unkno
       });
     } catch {
       igInsights = await fetchMeta(`/${c.IG_BUSINESS_ID}/insights`, {
-        metric: "reach,views,profile_views",
+        metric: "reach,views",
+        since: String(since),
+        until: String(until),
         metric_type: "total_value",
         period: "day",
       });
@@ -132,17 +134,13 @@ async function snapshotAccounts(): Promise<{ instagram: unknown; facebook: unkno
       fields: "fan_count,followers_count",
     });
 
-    let fbInsights: { data?: Array<{ name: string; values?: Array<{ value: number }> }> } = {};
-    try {
-      fbInsights = await fetchMeta(`/${c.PAGE_ID}/insights`, {
-        metric: "page_impressions,page_views_total,page_post_engagements",
-        period: "days_28",
-      });
-    } catch (e) {
-      // Some metrics are deprecated in newer API versions, capture and continue
-      fbInsights = { data: [] };
-      console.warn("FB Page insights failed:", e);
-    }
+    const until = Math.floor(Date.now() / 86_400_000) * 86400;
+    const fbInsights = await fetchMeta(`/${c.PAGE_ID}/insights`, {
+      metric: "page_media_view,page_views_total",
+      period: "day",
+      since: String(until - 28 * 86400),
+      until: String(until),
+    });
 
     const row = {
       platform: "facebook" as const,
@@ -150,8 +148,8 @@ async function snapshotAccounts(): Promise<{ instagram: unknown; facebook: unkno
       snapshot_date: today,
       followers_count: fbInfo.followers_count ?? fbInfo.fan_count ?? null,
       reach_28d: null,
-      impressions_28d: firstMetricValue(fbInsights, "page_impressions"),
-      profile_views_28d: firstMetricValue(fbInsights, "page_views_total"),
+      impressions_28d: sumMetricValues(fbInsights, "page_media_view"),
+      profile_views_28d: sumMetricValues(fbInsights, "page_views_total"),
       raw: { fbInfo, fbInsights },
     };
 
@@ -195,7 +193,7 @@ async function snapshotPosts(): Promise<{ instagram: number; facebook: number; e
       if (isStory) continue;
 
       const metricList = isVideo
-        ? "reach,likes,comments,shares,saved,plays,total_interactions"
+        ? "reach,likes,comments,shares,saved,views,total_interactions"
         : "reach,likes,comments,shares,saved,total_interactions";
 
       let insights: { data?: Array<{ name: string; values?: Array<{ value: number }> }> } = {};
@@ -218,6 +216,7 @@ async function snapshotPosts(): Promise<{ instagram: number; facebook: number; e
       const { error } = await sb.from("social_post_insights").upsert(
         {
           platform: "instagram",
+          snapshot_at: new Date().toISOString(),
           external_post_id: m.id,
           published_at: m.timestamp,
           media_type: isReel ? "reel" : (m.media_type ?? "").toLowerCase() || "post",
@@ -227,7 +226,7 @@ async function snapshotPosts(): Promise<{ instagram: number; facebook: number; e
           comments,
           shares,
           saves,
-          video_views: isVideo ? firstMetricValue(insights, "plays") : null,
+          video_views: isVideo ? firstMetricValue(insights, "views") : null,
           engagement_rate: engRate,
           caption: m.caption ?? "",
           permalink: m.permalink ?? null,
@@ -258,24 +257,27 @@ async function snapshotPosts(): Promise<{ instagram: number; facebook: number; e
       try {
         insights = await fetchMeta(`/${p.id}/insights`, {
           metric:
-            "post_impressions,post_impressions_unique,post_engaged_users,post_clicks,post_reactions_by_type_total",
+            "post_media_view,post_total_media_view_unique,post_activity_by_action_type,post_reactions_by_type_total",
         });
       } catch (e) {
         errors.push(`FB ${p.id}: ${e}`);
         continue;
       }
 
-      const getNum = (name: string) => firstMetricValue(insights, name);
+      // Meta può restituire la stessa metrica sia giornaliera sia cumulativa.
+      const lifetime = { data: insights.data?.filter((item) => !("period" in item) || item.period === "lifetime") };
+      const getNum = (name: string) => firstMetricValue(lifetime, name);
       const getObj = (name: string) =>
-        insights.data?.find((d) => d.name === name)?.values?.[0]?.value as
+        lifetime.data?.find((d) => d.name === name)?.values?.[0]?.value as
           | Record<string, number>
           | undefined;
 
-      const reach = getNum("post_impressions_unique");
-      const impressions = getNum("post_impressions");
-      const engaged = getNum("post_engaged_users");
+      const reach = getNum("post_total_media_view_unique");
+      const impressions = getNum("post_media_view");
+      const activity = getObj("post_activity_by_action_type");
+      const engaged = activity ? Object.values(activity).reduce((sum, n) => sum + Number(n), 0) : null;
       const reactions = getObj("post_reactions_by_type_total") ?? {};
-      const likes = Object.keys(reactions).length > 0
+      const likes = getObj("post_reactions_by_type_total") != null
         ? Object.values(reactions).reduce((s, v) => s + (Number(v) || 0), 0)
         : null;
       const engRate = engagementRate(engaged, reach);
@@ -283,14 +285,15 @@ async function snapshotPosts(): Promise<{ instagram: number; facebook: number; e
       const { error } = await sb.from("social_post_insights").upsert(
         {
           platform: "facebook",
+          snapshot_at: new Date().toISOString(),
           external_post_id: p.id,
           published_at: p.created_time,
           media_type: p.attachments?.data?.[0]?.media_type ?? "post",
           reach,
           impressions,
           likes,
-          comments: null,
-          shares: null,
+          comments: activity?.comment ?? null,
+          shares: activity?.share ?? null,
           saves: null,
           video_views: null,
           engagement_rate: engRate,

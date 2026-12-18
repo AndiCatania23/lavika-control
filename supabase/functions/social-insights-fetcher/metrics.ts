@@ -1,6 +1,7 @@
 export type MetaMetricSeries = {
   data?: Array<{
     name: string;
+    total_value?: { value: unknown };
     values?: Array<{ value: unknown }>;
   }>;
 };
@@ -22,7 +23,10 @@ export function firstMetricValue(series: MetaMetricSeries, name: string): number
 
 /** Somma una serie giornaliera solo quando Meta ha restituito almeno un valore valido. */
 export function sumMetricValues(series: MetaMetricSeries, name: string): number | null {
-  const values = series.data?.find((item) => item.name === name)?.values;
+  const metric = series.data?.find((item) => item.name === name);
+  const total = finiteNumber(metric?.total_value?.value);
+  if (total != null) return total;
+  const values = metric?.values;
   if (!values?.length) return null;
   const numeric = values.map((item) => finiteNumber(item.value)).filter((item): item is number => item != null);
   if (numeric.length === 0) return null;

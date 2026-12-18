@@ -35,3 +35,10 @@ test('un errore Meta parziale non viene dichiarato come pipeline sana', () => {
   assert.equal(pipelineStatus([]), 'success');
   assert.equal(pipelineStatus(['Meta reach unavailable']), 'partial');
 });
+
+test('Instagram total_value prevale sulla serie giornaliera anche quando è zero', () => {
+  for (const value of [0, 9486]) {
+    const data = [{ name: 'reach', total_value: { value }, values: [{ value: 3 }] }];
+    assert.equal(sumMetricValues({ data }, 'reach'), value);
+  }
+});
