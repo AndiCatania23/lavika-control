@@ -15,6 +15,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   }
   const { id } = await params;
 
+  const denied = await editorialGuard(_req, 'draft_id', id);
+  if (denied) return denied;
+
   // Fetch draft
   const { data: draft, error: dErr } = await supabaseServer
     .from('social_drafts')
