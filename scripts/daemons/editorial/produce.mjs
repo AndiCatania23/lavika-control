@@ -1,15 +1,27 @@
-import { plan, audit, chooseCover } from './editor.mjs';
+import { checkStory, checkCoverage } from './story.mjs';
+import { plan, audit, chooseCover, outline, copyReview } from './editor.mjs';
 import { render } from './render.mjs';
 import { collect, sheet } from './photos.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function validate(p, photos) {
+export function validate(p, photos, beats) {
+  checkCoverage(p.slides, photos, beats);
   const used = new Set();
   if (p.slides.length < 2 || p.slides.length > 8)
     throw Error('Servono da 2 a 8 slide');
   for (const [i, s] of p.slides.entries()) {
     const last = i === p.slides.length - 1;
+    if (
+      /\b(oggi|domani|ieri|stasera|entro stasera|entro oggi|in giornata|entro sera)\b/i.test(
+        [s.title, s.italic, s.label, s.body].join(' '),
+      )
+    )
+      throw Error(
+        'Slide ' +
+          (i + 1) +
+          ': sostituisci il riferimento temporale relativo con la data della Pill o spostalo nella caption.',
+      );
     if (!s.title.trim() || !s.body.trim() || last !== (s.layout === 'end'))
       throw Error('Titolo, corpo o chiusura mancanti');
     if (
@@ -53,6 +65,8 @@ export function acceptable(a) {
   return (
     a.pass &&
     a.scores.verita >= 9 &&
+    a.scores.narrazione >= 9 &&
+    a.scores.leggibilita >= 9 &&
     Object.keys(a.scores).length === 9 &&
     Object.values(a.scores).every(
       (v) => Number.isInteger(v) && v >= 8 && v <= 10,
@@ -62,8 +76,21 @@ export function acceptable(a) {
 export async function produce(pill, step, recent = []) {
   const dir = await mkdtemp(join(tmpdir(), 'lavika-proof-'));
   try {
+    await step('Scaletta e verifica dei fatti essenziali');
+    let beats,
+      error = '';
+    for (let i = 0; i < 3; i++) {
+      const outlinePlan = await outline(pill, error);
+      try {
+        beats = checkStory(outlinePlan, pill);
+        break;
+      } catch (e) {
+        error = e.message;
+      }
+    }
+    if (!beats) throw Error(error);
     await step('Ricerca online e taglio editoriale');
-    const brief = await plan(pill, null, []).catch((error) => {
+    const brief = await plan({ ...pill, beats }, null, []).catch((error) => {
       if (!error.message.startsWith('Sessione editoriale interrotta'))
         throw error;
       return {
@@ -77,6 +104,7 @@ export async function produce(pill, step, recent = []) {
     });
     await step('Confronto delle fotografie');
     brief.recent = recent;
+    brief.beats = beats;
     const photos = await collect(pill, brief, step);
     const meta = photos.map(({ meta }, i) => ({ id: i + 1, ...meta }));
     const contact = join(dir, 'photos.jpg'),
@@ -88,11 +116,16 @@ export async function produce(pill, step, recent = []) {
     );
     await step('Composizione delle slide e delle caption');
     let p = await plan(pill, meta, [contact], null, brief);
+    await step('Verifica di date, attribuzioni e tempi verbali');
+    p = await copyReview(pill, p, beats);
     let files;
-    for (let pass = 0; pass < 3; pass++) {
+    const corrections = [];
+    let reviews = 0,
+      layoutErrors = 0;
+    while (reviews < 3) {
       let issue = '';
       try {
-        validate(p, photos);
+        validate(p, photos, beats);
         files = [];
         for (const [i, s] of p.slides.entries())
           files.push(await render(s, i, p.slides.length, photos, 'png'));
@@ -106,7 +139,7 @@ export async function produce(pill, step, recent = []) {
           crops,
           true,
         );
-        if (pass === 0) {
+        if (reviews === 0) {
           await step('Selezione della copertina');
           const selected = await chooseCover(crops);
           p.slides[0].crop = selected.crop;
@@ -122,12 +155,18 @@ export async function produce(pill, step, recent = []) {
       } catch (e) {
         issue = e.message;
         files = null;
-        if (pass === 2) throw e;
+        if (
+          ++layoutErrors >= 3 ||
+          /Quota ChatGPT|Sessione editoriale/.test(issue)
+        )
+          throw e;
       }
       if (files) {
         await step('Revisione indipendente del provino e delle caption');
-        const result = await audit(pill, p, proof);
+        reviews++;
+        const result = await audit(pill, p, proof, meta, beats);
         if (acceptable(result)) {
+          p.revisions = corrections.length;
           p.audit = result;
           p.checked = true;
           break;
@@ -137,7 +176,9 @@ export async function produce(pill, step, recent = []) {
           ' ' +
           JSON.stringify(result.scores);
       }
-      if (pass === 2)
+      corrections.push(issue);
+      console.log('Revisione', reviews, '·', issue.slice(0, 480));
+      if (reviews === 3)
         throw Error(
           'La revisione ha respinto la bozza. ' + issue.slice(0, 100),
         );
@@ -146,7 +187,7 @@ export async function produce(pill, step, recent = []) {
         pill,
         meta,
         files ? [proof, crops, contact] : [contact],
-        { ...p, issue },
+        { ...p, issue, corrections },
         brief,
       );
     }

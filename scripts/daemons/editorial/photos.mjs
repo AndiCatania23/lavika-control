@@ -1,3 +1,4 @@
+import { clubFeeds, newsClub, archiveLinks, diverse, needs } from './story.mjs';
 import { history, compare, key as sourceKey } from './history.mjs';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
@@ -124,6 +125,25 @@ export async function collect(pill, brief, step = async () => {}) {
   ];
   const score = (s) =>
     keys.reduce((n, k) => n + Number(clean(s).includes(k)), 0);
+  const quotas = needs(brief);
+  const feed = clubFeeds.find((f) => f.club === newsClub(pill));
+  let clubPool = [];
+  if (feed) {
+    await step('Archivio ufficiale · ' + feed.club);
+    const pages = await pool(
+      Array.from({ length: 24 }, (_, i) => i + 1),
+      4,
+      async (i) => {
+        const url =
+          'https://' +
+          feed.host +
+          '/news/' +
+          (i === 1 ? '' : 'page/' + i + '/');
+        return archiveLinks(await download(url), feed, keys);
+      },
+    );
+    clubPool = diverse(pages.flat());
+  }
   const index = await download(archive).catch(() => '');
   const galleries = [
     ...new Set(
@@ -135,6 +155,9 @@ export async function collect(pill, brief, step = async () => {}) {
   const articles = [
     ...new Set([
       ...brief.articles.filter(allowed).slice(0, 6),
+      ...(feed
+        ? galleries.filter((u) => u.includes('i-tifosi')).slice(0, 2)
+        : []),
       ...galleries
         .filter((url) => !url.includes('i-tifosi'))
         .slice(0, 12)
@@ -156,7 +179,12 @@ export async function collect(pill, brief, step = async () => {}) {
     if (imgs.length)
       return imgs.map((x) => ({
         ...x,
+        club: 'Catania',
         rank:
+          (feed &&
+          /tifosi|curva|stadio|bandiera|massimino/i.test(x.url + ' ' + x.scene)
+            ? 200
+            : 0) +
           score(x.url.split('/').pop()) * 20 +
           score(x.scene) * 3 -
           idx / 10 +
@@ -188,19 +216,36 @@ export async function collect(pill, brief, step = async () => {}) {
     ];
   });
   const unique = new Map();
+  for (const x of clubPool)
+    if (allowed(x.url) && !unique.has(x.url)) unique.set(x.url, x);
   for (const x of found.flat().sort((a, b) => b.rank - a.rank))
     if (allowed(x.url) && !unique.has(x.url)) unique.set(x.url, x);
   const groups = new Map();
-  const picks = [];
+  const picks = [],
+    foreign = [];
+  const classify = (x) =>
+    x.club ||
+    (feed && new URL(x.url).hostname === feed.host
+      ? feed.club
+      : /calciocatania|cataniafc|forzacatania|cataniamood|catanista|tuttocatania/i.test(
+            x.page || '',
+          )
+        ? 'Catania'
+        : 'altro');
+
   for (const x of unique.values()) {
     if (prior.sources.has(sourceKey(x.url))) continue;
+    x.club = classify(x);
+    if (feed && x.club === feed.club) {
+      if (foreign.length < 30) foreign.push(x);
+      continue;
+    }
     const key = clean(x.url.split('/').pop())
       .split(' ')[0]
       .replace(/[0-9]/g, '');
     if (key.length > 3 && (groups.get(key) || 0) >= 3) continue;
     groups.set(key, (groups.get(key) || 0) + 1);
-    picks.push(x);
-    if (picks.length === 32) break;
+    if (picks.length < 32) picks.push(x);
   }
   if (allowed(pill.image_url) && !prior.sources.has(sourceKey(pill.image_url)))
     picks.splice(17, 0, {
@@ -234,7 +279,8 @@ export async function collect(pill, brief, step = async () => {}) {
       meta: {
         width: (m.autoOrient ?? m).width,
         height: (m.autoOrient ?? m).height,
-        author: null,
+        club: x.club || 'altro',
+        author: x.credit?.includes('.') ? null : x.credit,
         rights: 'da_verificare',
         sha256: fp,
         scene: x.scene,
@@ -246,17 +292,62 @@ export async function collect(pill, brief, step = async () => {}) {
     };
   };
   let photos = [];
-  for (const batch of [picks.slice(0, 18), picks.slice(18)]) {
+  const batches = feed
+    ? [
+        foreign.slice(0, 12),
+        foreign.slice(12, 22),
+        foreign.slice(22),
+        picks.slice(0, 10),
+        picks.slice(10, 22),
+        picks.slice(22),
+      ]
+    : [picks.slice(0, 18), picks.slice(18)];
+  for (const batch of batches) {
     if (!batch.length) continue;
+    const count = (club) => photos.filter((x) => x.meta.club === club).length;
+    if (
+      feed &&
+      batch[0].club === feed.club &&
+      count(feed.club) >= Math.max(8, quotas.get(feed.club) || 0)
+    )
+      continue;
+    if (
+      feed &&
+      batch[0].club !== feed.club &&
+      count('Catania') >= Math.max(5, quotas.get('Catania') || 0) &&
+      count('altro') >= (quotas.get('altro') || 0)
+    )
+      continue;
+    if (
+      !feed &&
+      photos.length >= 10 &&
+      [...quotas].every(([c, n]) => count(c) >= n)
+    )
+      break;
     const candidates = [...photos, ...(await pool(batch, 3, fetchPhoto))];
-    if (!candidates.length) continue;
+    if (candidates.length === photos.length) continue;
     await step('Verifica foto già usate negli altri caroselli');
     const used = await compare(prior.paths, candidates);
     if (used.length !== candidates.length)
       throw Error('Archivio fotografico non verificato');
     photos = candidates.filter((_, i) => used[i] === false);
-    if (photos.length >= 8) break;
   }
+  const mandatory = [];
+  for (const [club, n] of quotas) {
+    const pool = photos.filter((x) => x.meta.club === club);
+    if (pool.length < n)
+      throw Error(
+        'Foto insufficienti per ' +
+          club +
+          ': ' +
+          pool.length +
+          ' disponibili su ' +
+          n +
+          '. Scaletta conservata.',
+      );
+    mandatory.push(...pool.slice(0, n));
+  }
+  photos = [...new Set([...mandatory, ...photos])];
   if (photos.length < 2)
     throw Error(
       'Servono almeno due foto nuove ad alta risoluzione. Cerca un altro scatto per la Pill e riprova.',

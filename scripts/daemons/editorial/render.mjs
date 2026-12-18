@@ -56,6 +56,12 @@ function fade(g, x, y, x2, y2, stops) {
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
 }
+export function safeHeight({ fy, ih, top, left, start, height }) {
+  const limit = top
+    ? (H - start - height - 106) / Math.max(0.01, 1 - fy)
+    : (start - 118) / Math.max(0.01, fy);
+  return Math.round(Math.min(H, ih, left ? H : Math.max(740, limit)));
+}
 export async function render(s, i, total, photos, format = 'jpeg') {
   const c = createCanvas(W, H),
     g = c.getContext('2d');
@@ -71,54 +77,6 @@ export async function render(s, i, total, photos, format = 'jpeg') {
   const { width: iw, height: ih } = m.autoOrient ?? m;
   if (iw < 1080 || ih < 1000)
     throw Error('Fotografia insufficiente per il formato mobile');
-  // Keep the original pixels. A shorter landscape image dissolves into the text area.
-  const frameH = Math.min(H, ih);
-  const scale = Math.min(
-    1,
-    Math.max(W / iw, frameH / ih) * [1, 1.24, 1.53][s.crop ?? 0],
-  );
-  const cw = Math.min(iw, Math.round(W / scale)),
-    ch = Math.min(ih, Math.round(frameH / scale));
-  const cropX = clamp(
-    Math.round(
-      (iw * s.focusX) / 100 - (left ? 0.79 : i === 0 ? 0.56 : 0.5) * cw,
-    ),
-    0,
-    iw - cw,
-  );
-  const cropY = clamp(
-    Math.round((ih * s.focusY) / 100 - (top ? 0.72 : 0.27) * ch),
-    0,
-    ih - ch,
-  );
-  const pixels = await source
-    .extract({ left: cropX, top: cropY, width: cw, height: ch })
-    .resize(W, frameH, { kernel: sharp.kernel.lanczos3 })
-    .linear(top ? 1.035 : 1, top ? 4 : 0)
-    .png()
-    .toBuffer();
-  const offset = top ? H - frameH : 0;
-  g.drawImage(await loadImage(pixels), 0, offset);
-  if (frameH < H) {
-    if (top)
-      fade(g, 0, offset, 0, offset + 320, [
-        [0, 1],
-        [1, 0],
-      ]);
-    else
-      fade(g, 0, frameH, 0, frameH - 320, [
-        [0, 1],
-        [1, 0],
-      ]);
-  }
-  fade(g, 0, 0, 0, 240, [
-    [0, 0.74],
-    [1, 0],
-  ]);
-  fade(g, 0, H, 0, H - 165, [
-    [0, 0.82],
-    [1, 0],
-  ]);
   g.textBaseline = 'top';
   const width = left ? 600 : 946;
   const title = block(
@@ -166,6 +124,63 @@ export async function render(s, i, total, photos, format = 'jpeg') {
   if (height > maxY - 134)
     throw Error('Ridurre il testo della slide ' + (i + 1));
   const start = left ? (H - height) / 2 : top ? 160 : maxY - height;
+  // Keep the original pixels. A shorter landscape image dissolves into the text area.
+  // Reserve the focal point plus breathing room before applying the gradient.
+  const fy = clamp(s.focusY / 100, 0, 1);
+  const frameH = safeHeight({ fy, ih, top, left, start, height });
+  const scale = Math.min(
+    1,
+    Math.max(W / iw, frameH / ih) * [1, 1.24, 1.53][s.crop ?? 0],
+  );
+  const cw = Math.min(iw, Math.round(W / scale)),
+    ch = Math.min(ih, Math.round(frameH / scale));
+  const cropX = clamp(
+    Math.round(
+      (iw * s.focusX) / 100 - (left ? 0.79 : i === 0 ? 0.56 : 0.5) * cw,
+    ),
+    0,
+    iw - cw,
+  );
+  const cropY = clamp(
+    Math.round((ih * s.focusY) / 100 - (top ? 0.72 : 0.27) * ch),
+    0,
+    ih - ch,
+  );
+  const point = (top ? H - frameH : 0) + ((ih * fy - cropY) * frameH) / ch;
+  if (!left && (top ? point < start + height + 40 : point > start - 40))
+    throw Error(
+      'Slide ' +
+        (i + 1) +
+        ': il testo copre il soggetto. Cambia posizione o scatto, accorcia il testo.',
+    );
+  const pixels = await source
+    .extract({ left: cropX, top: cropY, width: cw, height: ch })
+    .resize(W, frameH, { kernel: sharp.kernel.lanczos3 })
+    .linear(top ? 1.035 : 1, top ? 4 : 0)
+    .png()
+    .toBuffer();
+  const offset = top ? H - frameH : 0;
+  g.drawImage(await loadImage(pixels), 0, offset);
+  if (frameH < H) {
+    if (top)
+      fade(g, 0, offset, 0, offset + 320, [
+        [0, 1],
+        [1, 0],
+      ]);
+    else
+      fade(g, 0, frameH, 0, frameH - 220, [
+        [0, 1],
+        [1, 0],
+      ]);
+  }
+  fade(g, 0, 0, 0, 240, [
+    [0, 0.74],
+    [1, 0],
+  ]);
+  fade(g, 0, H, 0, H - 165, [
+    [0, 0.82],
+    [1, 0],
+  ]);
   if (left)
     fade(g, 0, 0, 960, 0, [
       [0, 0.99],

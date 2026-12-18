@@ -68,7 +68,7 @@ test('La copertina privilegia il protagonista indicizzato', () => {
       ...plan,
       slides: [
         { ...cover, photo: 2 },
-        { ...end, photo: 1, title: 'Domani' },
+        { ...end, photo: 1, title: 'La scelta' },
       ],
     },
     photos,
@@ -95,14 +95,83 @@ test('Niente foto piccole, crediti pubblici o voti insufficienti', async () => {
   const scores = {
     verita: 9,
     angolo: 8,
-    narrazione: 8,
+    narrazione: 9,
     fotografia: 8,
     tipografia: 8,
-    leggibilita: 8,
+    leggibilita: 9,
     originalita: 8,
     cta: 8,
     caption: 8,
   };
   assert.ok(acceptable({ scores, pass: true }));
   assert.ok(!acceptable({ scores: { ...scores, fotografia: 7 }, pass: true }));
+});
+
+import {
+  checkStory,
+  checkCoverage,
+  needs,
+  archiveLinks,
+  clubFeeds,
+} from './story.mjs';
+import { safeHeight } from './render.mjs';
+test('La quantità di foto non decide il numero di slide o il club', () => {
+  const pill = {
+    title: 'Perth Glory, stipendi',
+    content:
+      'Perth Glory in ritardo.\n\nLa risposta.\n\nIl sindacato.\n\nA Catania.',
+  };
+  const beats = pill.content.split('\n\n').map((evidence, i) => ({
+    evidence,
+    fact: evidence,
+    club: i === 3 ? 'Catania' : 'Perth Glory',
+  }));
+  assert.throws(() => checkStory({ beats: beats.slice(0, 2) }, pill));
+  checkStory({ beats }, pill);
+  assert.equal(needs({ beats }).get('Perth Glory'), 3);
+  const slides = beats.map((_, i) => ({ beat: i + 1, photo: i + 1 })),
+    photos = beats.map((b) => ({ meta: { club: b.club } }));
+  checkCoverage(slides, photos, beats);
+  assert.throws(() => checkCoverage(slides.slice(0, 2), photos, beats));
+  assert.throws(() =>
+    checkCoverage([{ beat: 1, photo: 4 }, ...slides.slice(1)], photos, beats),
+  );
+});
+test('Il punto focale resta fuori dalla zona del titolo', () => {
+  const h = safeHeight({
+    fy: 0.42,
+    ih: 1500,
+    top: true,
+    left: false,
+    start: 160,
+    height: 490,
+  });
+  assert.ok(1350 - h + 0.42 * h > 700);
+});
+test('Archivio esterno con contesto e dominio verificati', () => {
+  const a =
+    '<a href="https://perthglory.com.au/news/club/" class="entry-thumbnail block"><img src="https://perthglory.com.au/wp-content/uploads/players.jpg?w=600">';
+  assert.equal(archiveLinks(a, clubFeeds[0], [])[0].club, 'Perth Glory');
+  assert.deepEqual(
+    archiveLinks(
+      a.replaceAll('perthglory.com.au', 'example.org'),
+      clubFeeds[0],
+      [],
+    ),
+    [],
+  );
+});
+
+test('Un riferimento relativo non sopravvive alla revisione', () => {
+  assert.throws(
+    () =>
+      validate(
+        {
+          ...plan,
+          slides: [{ ...cover, body: 'Rientro atteso entro sera.' }, end],
+        },
+        [{}, {}],
+      ),
+    /temporale/,
+  );
 });
