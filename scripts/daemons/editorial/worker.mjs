@@ -82,7 +82,7 @@ async function run() {
     console.log('Bozza', result.data);
   } catch (e) {
     const message =
-      /^(Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
+      /^(Archivio fotografico|Nessuna foto nuova|Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
         e.message,
       )
         ? e.message.slice(0, 145)

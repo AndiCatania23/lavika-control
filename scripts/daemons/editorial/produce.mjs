@@ -57,7 +57,7 @@ export async function produce(pill, step) {
       };
     });
     await step('Confronto delle fotografie');
-    const photos = await collect(pill, brief);
+    const photos = await collect(pill, brief, step);
     const meta = photos.map(({ meta }, i) => ({ id: i + 1, ...meta }));
     const contact = join(dir, 'photos.jpg'),
       proof = join(dir, 'slides.jpg'),

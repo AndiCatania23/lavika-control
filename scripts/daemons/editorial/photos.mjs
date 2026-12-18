@@ -1,3 +1,4 @@
+import { history, compare, key as sourceKey } from './history.mjs';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -81,7 +82,9 @@ async function pool(arr, n, fn) {
   );
   return result.filter(Boolean);
 }
-export async function collect(pill, brief) {
+export async function collect(pill, brief, step = async () => {}) {
+  const prior = await history();
+
   const keys = [
     ...new Set(
       [...brief.subjects, ...pill.title.split(/\s+/)]
@@ -179,23 +182,24 @@ export async function collect(pill, brief) {
   const groups = new Map();
   const picks = [];
   for (const x of unique.values()) {
+    if (prior.sources.has(sourceKey(x.url))) continue;
     const key = clean(x.url.split('/').pop())
       .split(' ')[0]
       .replace(/[0-9]/g, '');
     if (key.length > 3 && (groups.get(key) || 0) >= 3) continue;
     groups.set(key, (groups.get(key) || 0) + 1);
     picks.push(x);
-    if (picks.length === 17) break;
+    if (picks.length === 32) break;
   }
-  if (allowed(pill.image_url))
-    picks.push({
+  if (allowed(pill.image_url) && !prior.sources.has(sourceKey(pill.image_url)))
+    picks.splice(17, 0, {
       url: pill.image_url,
       scene: 'Cover originale Pill LAVIKA',
       credit: 'LAVIKA',
       page: null,
     });
   const seen = new Set();
-  const photos = await pool(picks, 3, async (x) => {
+  const fetchPhoto = async (x) => {
     const buffer = await download(x.url, true);
     const img = sharp(buffer, { limitInputPixels: 40000000 }).rotate();
     const m = await img.metadata();
@@ -206,7 +210,7 @@ export async function collect(pill, brief) {
     )
       return;
     const fp = createHash('sha256').update(buffer).digest('hex');
-    if (seen.has(fp)) return;
+    if (prior.digests.has(fp) || seen.has(fp)) return;
     seen.add(fp);
     const data = await img
       .resize({
@@ -220,6 +224,7 @@ export async function collect(pill, brief) {
     return {
       data,
       meta: {
+        sha256: fp,
         scene: x.scene,
         file: x.url.split('/').pop().split('?')[0],
         credit: x.credit,
@@ -227,12 +232,24 @@ export async function collect(pill, brief) {
         url: x.url,
       },
     };
-  });
+  };
+  let photos = [];
+  for (const batch of [picks.slice(0, 18), picks.slice(18)]) {
+    if (!batch.length) continue;
+    const candidates = [...photos, ...(await pool(batch, 3, fetchPhoto))];
+    if (!candidates.length) continue;
+    await step('Verifica foto già usate negli altri caroselli');
+    const used = await compare(prior.paths, candidates);
+    if (used.length !== candidates.length)
+      throw Error('Archivio fotografico non verificato');
+    photos = candidates.filter((_, i) => used[i] === false);
+    if (photos.length >= 8) break;
+  }
   if (!photos.length)
     throw Error(
-      'Manca una fotografia utilizzabile. Controlla la cover della Pill e riprova.',
+      'Nessuna foto nuova disponibile. Cerca un altro scatto per la Pill e riprova.',
     );
-  return photos;
+  return photos.slice(0, 18);
 }
 export async function sheet(items, path, portrait = false) {
   const w = portrait ? 360 : 320,
