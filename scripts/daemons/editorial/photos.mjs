@@ -122,9 +122,10 @@ export async function collect(pill, brief) {
     ...new Set([
       ...brief.articles.filter(allowed).slice(0, 6),
       ...galleries
-        .slice(0, 9)
+        .filter((url) => !url.includes('i-tifosi'))
+        .slice(0, 12)
         .sort((a, b) => score(b) - score(a))
-        .slice(0, 3),
+        .slice(0, 12),
     ]),
   ];
   const found = await pool(articles, 3, async (page, idx) => {
@@ -142,7 +143,16 @@ export async function collect(pill, brief) {
       return imgs.map((x) => ({
         ...x,
         rank:
-          score(x.url.split('/').pop()) * 20 + score(x.scene) * 3 - idx / 10,
+          score(x.url.split('/').pop()) * 20 +
+          score(x.scene) * 3 -
+          idx / 10 +
+          (clean(pill.title)
+            .split(' ')
+            .some(
+              (k) => k.length > 4 && clean(x.url.split('/').pop()).includes(k),
+            )
+            ? 60
+            : 0),
       }));
     const og = html
       .match(/<meta\b[^>]*(?:og:image["']|twitter:image["'])[^>]*>/gi)
@@ -166,7 +176,17 @@ export async function collect(pill, brief) {
   const unique = new Map();
   for (const x of found.flat().sort((a, b) => b.rank - a.rank))
     if (allowed(x.url) && !unique.has(x.url)) unique.set(x.url, x);
-  const picks = [...unique.values()].slice(0, 17);
+  const groups = new Map();
+  const picks = [];
+  for (const x of unique.values()) {
+    const key = clean(x.url.split('/').pop())
+      .split(' ')[0]
+      .replace(/[0-9]/g, '');
+    if (key.length > 3 && (groups.get(key) || 0) >= 3) continue;
+    groups.set(key, (groups.get(key) || 0) + 1);
+    picks.push(x);
+    if (picks.length === 17) break;
+  }
   if (allowed(pill.image_url))
     picks.push({
       url: pill.image_url,

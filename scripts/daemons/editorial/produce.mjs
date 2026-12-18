@@ -17,6 +17,16 @@ export function validate(p, photos) {
     if (s.photo) {
       if (!photos[s.photo - 1] || used.has(s.photo))
         throw Error('Fotografia mancante o ripetuta');
+      const names = s.title.toLowerCase().match(/[a-zà-ÿ]{5,}/g) || [];
+      for (const name of names) {
+        const matches = (x) => x.meta?.file?.toLowerCase().includes(name);
+        if (photos.some(matches) && !matches(photos[s.photo - 1]))
+          throw Error(
+            'Cerca lo scatto indicizzato per ' +
+              name +
+              ' o cambia titolo se non è pertinente.',
+          );
+      }
       used.add(s.photo);
     }
   }
@@ -34,12 +44,16 @@ export async function produce(pill, step) {
   const dir = await mkdtemp(join(tmpdir(), 'lavika-proof-'));
   try {
     await step('Ricerca online e taglio editoriale');
-    const brief = await plan(pill, null, []).catch(error => {
-      if (!error.message.startsWith('Sessione editoriale interrotta')) throw error;
+    const brief = await plan(pill, null, []).catch((error) => {
+      if (!error.message.startsWith('Sessione editoriale interrotta'))
+        throw error;
       return {
-        subjects: [], articles: [],
-        risks: 'Ricerca web incompleta. Verifica gli ultimi aggiornamenti della Pill prima di approvare.',
-        sequence: 'Scegli il taglio dalla Pill. Usa solo i fatti riferiti dalla Pill e controlla la pertinenza delle foto di archivio.'
+        subjects: [],
+        articles: [],
+        risks:
+          'Ricerca web incompleta. Verifica gli ultimi aggiornamenti della Pill prima di approvare.',
+        sequence:
+          'Scegli il taglio dalla Pill. Usa solo i fatti riferiti dalla Pill e controlla la pertinenza delle foto di archivio.',
       };
     });
     await step('Confronto delle fotografie');

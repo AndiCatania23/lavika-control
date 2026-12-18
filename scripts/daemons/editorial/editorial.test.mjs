@@ -53,3 +53,11 @@ test('Formato e limiti di testo', async () => {
     render({ ...cover, title: 'W'.repeat(60) }, 0, 2, [{ data }]),
   );
 });
+test('La copertina privilegia il protagonista indicizzato', () => {
+  const photos = [
+    { meta: { file: 'longo.jpg' } },
+    { meta: { file: 'lunetta-003.jpg' } },
+  ];
+  assert.throws(() => validate(plan, photos), /lunetta/);
+  validate({ ...plan, slides: [{ ...cover, photo: 2 }, end] }, photos);
+});

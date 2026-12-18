@@ -96,7 +96,13 @@ async function run() {
     });
   }
 }
-run().catch((e) => {
-  console.error('Coda non disponibile', e.code || e.name);
-  process.exitCode = 1;
-});
+do {
+  try {
+    await run();
+  } catch (e) {
+    console.error('Coda non disponibile', e.code || e.name);
+    if (!process.argv.includes('--watch')) process.exitCode = 1;
+  }
+  if (!process.argv.includes('--watch')) break;
+  await new Promise((resolve) => setTimeout(resolve, 30000));
+} while (true);
