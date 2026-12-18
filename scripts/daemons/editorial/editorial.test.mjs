@@ -175,3 +175,63 @@ test('Un riferimento relativo non sopravvive alla revisione', () => {
     /temporale/,
   );
 });
+
+import { align, challenge, checkIdeas, headline } from './direction.mjs';
+test('La selezione richiede prospettive e titoli distinti, senza parole obbligatorie', () => {
+  const candidates = [
+    'Una corsa',
+    'Tre punti',
+    'La curva',
+    'Al novantesimo',
+  ].map((title, i) => ({
+    title,
+    italic: '',
+    angle: ['Giocatore', 'Classifica', 'Tifosi', 'Cronaca'][i],
+  }));
+  checkIdeas({ candidates });
+  assert.throws(() =>
+    checkIdeas({
+      candidates: candidates.map((c) => ({ ...c, angle: 'Stessa idea' })),
+    }),
+  );
+  assert.throws(() =>
+    checkIdeas({
+      candidates: [
+        ...candidates,
+        { title: 'TRE PUNTI!', italic: '', angle: 'Altro' },
+      ],
+    }),
+  );
+});
+test('Una proposta motivata del revisore blocca la consegna anche con voti massimi', () => {
+  const scores = Object.fromEntries(
+    [
+      'verita',
+      'narrazione',
+      'leggibilita',
+      'angolo',
+      'grafica',
+      'ritmo',
+      'foto',
+      'caption',
+      'cta',
+    ].map((k) => [k, 10]),
+  );
+  const better = {
+    title: 'La curva',
+    italic: 'a Genova',
+    reason: 'Il luogo distingue questa trasferta.',
+  };
+  assert.equal(acceptable({ scores, pass: true, better }), false);
+  const direction = { chosen: cover };
+  challenge(direction, better);
+  const copy = { slides: [{ ...cover }, end] };
+  align(copy, direction);
+  assert.equal(headline(copy.slides[0]), 'La curva a Genova');
+  assert.equal(copy.slides[0].photo, cover.photo);
+  assert.equal(copy.slides[1], end);
+  assert.throws(() => challenge(direction, better));
+  assert.throws(() =>
+    challenge(direction, { ...better, title: 'Ipotesi', reason: '' }),
+  );
+});

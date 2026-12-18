@@ -1,3 +1,4 @@
+import { memory } from './direction.mjs';
 import { uploadSlides } from './upload.mjs';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -60,6 +61,7 @@ async function run() {
       pill,
       step,
       (recent.data || []).map((r) => r.signature).filter(Boolean),
+      await memory(db),
     );
     await step('Verifica delle immagini caricate');
     const { urls, previews } = await uploadSlides(s3, id, job.lease, files);
@@ -76,7 +78,7 @@ async function run() {
     console.log('Bozza', result.data);
   } catch (e) {
     const message =
-      /^(Foto insufficienti|Archivio fotografico|Servono almeno due|Nessuna foto nuova|Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
+      /^(Memoria editoriale non disponibile|Piano narrativo incompleto|Servono almeno quattro titoli|Titolo fuori misura|Foto insufficienti|Archivio fotografico|Servono almeno due|Nessuna foto nuova|Quota ChatGPT|Pill aggiornata|Fotografia mancante|Testo troppo lungo|La revisione|Serve una fotografia)/.test(
         e.message,
       )
         ? e.message.slice(0, 145)

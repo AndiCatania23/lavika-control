@@ -1,5 +1,6 @@
 'use client';
 
+import {EditorialMemory, type Research} from '@/components/EditorialMemory';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabaseClient';
 
@@ -28,7 +29,7 @@ interface Variant {
   /** Array URLs per carousel multi-slide. NULL per asset single. */
   asset_urls: string[] | null;
   asset_type: 'image' | 'video' | 'album' | null;
-  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { angle:string; review:string; previews?:string[]; audit?:{scores:Record<string,number>}; sources:{credit:string;page:string|null;author?:string;rights?:string;width?:number;height?:number}[] } } | null;
+  asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { research?:Research; angle:string; review:string; previews?:string[]; audit?:{scores:Record<string,number>}; sources:{credit:string;page:string|null;author?:string;rights?:string;width?:number;height?:number}[] } } | null;
   scheduled_at: string | null;
   published_at: string | null;
   external_post_id: string | null;
@@ -222,6 +223,7 @@ export default function DraftPreviewPage() {
       {editorial && <section className="card card-body vstack-tight">
         <h3>Controllo editoriale</h3>
         <p>{editorial.angle}</p>
+        <EditorialMemory research={editorial.research} draftId={draftId} request={socialRequest} />
         {editorial.review && <p className="typ-caption">{editorial.review}</p>}
         <details><summary>Foto e diritti · solo per la redazione</summary>
           {editorial.sources?.map((s,i)=><p key={i}>{i+1}. {s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}{s.author && ' · '+s.author}{s.width && s.height ? ' · '+s.width+' × '+s.height : ''}{s.rights==='da_verificare' && ' · Diritti da verificare'}</p>)}

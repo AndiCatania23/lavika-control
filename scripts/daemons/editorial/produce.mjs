@@ -1,5 +1,6 @@
-import { checkStory, checkCoverage } from './story.mjs';
-import { plan, audit, chooseCover, outline, copyReview } from './editor.mjs';
+import { direct, align, challenge } from './direction.mjs';
+import { checkCoverage } from './story.mjs';
+import { plan, audit, chooseCover, copyReview } from './editor.mjs';
 import { render } from './render.mjs';
 import { collect, sheet } from './photos.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -64,6 +65,9 @@ export function validate(p, photos, beats) {
 export function acceptable(a) {
   return (
     a.pass &&
+    !a.better?.title?.trim() &&
+    !a.better?.reason?.trim() &&
+    !a.better?.italic?.trim() &&
     a.scores.verita >= 9 &&
     a.scores.narrazione >= 9 &&
     a.scores.leggibilita >= 9 &&
@@ -73,22 +77,11 @@ export function acceptable(a) {
     )
   );
 }
-export async function produce(pill, step, recent = []) {
+export async function produce(pill, step, recent = [], context = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'lavika-proof-'));
   try {
-    await step('Scaletta e verifica dei fatti essenziali');
-    let beats,
-      error = '';
-    for (let i = 0; i < 3; i++) {
-      const outlinePlan = await outline(pill, error);
-      try {
-        beats = checkStory(outlinePlan, pill);
-        break;
-      } catch (e) {
-        error = e.message;
-      }
-    }
-    if (!beats) throw Error(error);
+    await step('Confronto dei titoli e scelta del filo narrativo');
+    const { beats, direction } = await direct(pill, context);
     await step('Ricerca online e taglio editoriale');
     const brief = await plan({ ...pill, beats }, null, []).catch((error) => {
       if (!error.message.startsWith('Sessione editoriale interrotta'))
@@ -105,6 +98,7 @@ export async function produce(pill, step, recent = []) {
     await step('Confronto delle fotografie');
     brief.recent = recent;
     brief.beats = beats;
+    brief.direction = direction;
     const photos = await collect(pill, brief, step);
     const meta = photos.map(({ meta }, i) => ({ id: i + 1, ...meta }));
     const contact = join(dir, 'photos.jpg'),
@@ -117,6 +111,7 @@ export async function produce(pill, step, recent = []) {
     await step('Composizione delle slide e delle caption');
     let p = await plan(pill, meta, [contact], null, brief);
     await step('Verifica di date, attribuzioni e tempi verbali');
+    align(p, direction);
     p = await copyReview(pill, p, beats);
     let files;
     const corrections = [];
@@ -125,6 +120,7 @@ export async function produce(pill, step, recent = []) {
     while (reviews < 3) {
       let issue = '';
       try {
+        align(p, direction);
         validate(p, photos, beats);
         files = [];
         for (const [i, s] of p.slides.entries())
@@ -171,6 +167,7 @@ export async function produce(pill, step, recent = []) {
           p.checked = true;
           break;
         }
+        if (result.better?.title.trim()) challenge(direction, result.better);
         issue =
           (result.issues.join(' ') || 'Valutazione insufficiente') +
           ' ' +
