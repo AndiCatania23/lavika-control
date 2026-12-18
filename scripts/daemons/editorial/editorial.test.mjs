@@ -235,3 +235,31 @@ test('Una proposta motivata del revisore blocca la consegna anche con voti massi
     challenge(direction, { ...better, title: 'Ipotesi', reason: '' }),
   );
 });
+
+import { useContext } from './photos.mjs';
+test('Solo un contesto pertinente già indicato può sostituire una foto esterna assente', () => {
+  const pill = { title: 'Perth Glory', content: 'Perth Glory e Catania' };
+  const beats = [
+    { club: 'Perth Glory', fallbackClub: 'Catania' },
+    { club: 'altro', fallbackClub: 'Perth Glory', fact: 'La replica' },
+  ];
+  const photos = ['Perth Glory', 'Catania'].map((club) => ({ meta: { club } }));
+  assert.equal(useContext(beats, photos, pill), false);
+  photos.push({ meta: { club: 'Perth Glory' } });
+  assert.equal(
+    useContext(beats, [...photos, { meta: { club: 'altro' } }], pill),
+    false,
+  );
+  assert.equal(useContext(beats, photos, pill), true);
+  assert.equal(beats[0].club, 'Perth Glory');
+  assert.equal(beats[1].club, 'Perth Glory');
+  assert.equal(beats[1].fact, 'La replica');
+  assert.match(beats[1].visual, /Solo ambiente/);
+  assert.equal(
+    useContext([{ club: 'altro', fallbackClub: 'Catania' }], photos, {
+      ...pill,
+      content: 'Perth Glory',
+    }),
+    false,
+  );
+});

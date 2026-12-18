@@ -125,7 +125,7 @@ export async function collect(pill, brief, step = async () => {}) {
   ];
   const score = (s) =>
     keys.reduce((n, k) => n + Number(clean(s).includes(k)), 0);
-  const quotas = needs(brief);
+  let quotas = needs(brief);
   const feed = clubFeeds.find((f) => f.club === newsClub(pill));
   let clubPool = [];
   if (feed) {
@@ -332,6 +332,10 @@ export async function collect(pill, brief, step = async () => {}) {
       throw Error('Archivio fotografico non verificato');
     photos = candidates.filter((_, i) => used[i] === false);
   }
+  if (useContext(brief.beats, photos, pill)) {
+    await step('Verifica delle fotografie di contesto');
+    quotas = needs(brief);
+  }
   const mandatory = [];
   for (const [club, n] of quotas) {
     const pool = photos.filter((x) => x.meta.club === club);
@@ -383,4 +387,31 @@ export async function sheet(items, path, portrait = false) {
     }
   }
   await sharp(c.toBuffer('image/png')).jpeg({ quality: 90 }).toFile(path);
+}
+
+export function useContext(beats = [], photos, pill) {
+  const remaining = needs({ beats });
+  const count = (club) => photos.filter((x) => x.meta.club === club).length;
+  let changed = false;
+  for (const beat of beats) {
+    if ((remaining.get('altro') || 0) <= count('altro')) break;
+    const club = beat.fallbackClub;
+    if (
+      beat.club !== 'altro' ||
+      !club ||
+      !['Catania', newsClub(pill)].includes(club) ||
+      !pill.content.toLowerCase().includes(club.toLowerCase()) ||
+      count(club) <= (remaining.get(club) || 0)
+    )
+      continue;
+    beat.club = club;
+    beat.visual =
+      'Solo ambiente di ' +
+      club +
+      ', senza suggerire che la foto documenti il fatto o ritragga chi parla.';
+    remaining.set('altro', remaining.get('altro') - 1);
+    remaining.set(club, (remaining.get(club) || 0) + 1);
+    changed = true;
+  }
+  return changed;
 }
