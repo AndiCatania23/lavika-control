@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { romeInput, romeInstant } from '@/lib/pillSchedule';
 import { EditorialCarousel } from '@/components/EditorialCarousel';
 import { ModalConfirm } from '@/components/ModalConfirm';
 import { getPills, createPill, updatePill, deletePill } from '@/lib/data';
@@ -113,7 +114,7 @@ function PillRow({
   onApprove: () => void;
   onReject: () => void;
 }) {
-  const swipe = useSwipe((dir) => {
+  const { surfaceRef, handlers, revealed } = useSwipe((dir) => {
     if (dir === 'right') onApprove();
     else onReject();
   });
@@ -126,7 +127,7 @@ function PillRow({
     <div
       className="swipe-row card"
       style={{ boxShadow: 'none', border: selected ? '1px solid var(--accent-raw)' : '1px solid var(--hairline-soft)', borderRadius: 'var(--r)' }}
-      data-swiped={swipe.revealed ?? undefined}
+      data-swiped={revealed ?? undefined}
     >
       {/* Actions revealed on swipe */}
       {canSwipe && (
@@ -142,21 +143,21 @@ function PillRow({
           </button>
           <button
             data-swipe-action
-            aria-label="Approva"
+            aria-label="Programma"
             className="swipe-action swipe-action-approve"
             onClick={onApprove}
           >
             <Check className="w-5 h-5 mr-1" />
-            Approva
+            Programma
           </button>
         </div>
       )}
       <div
-        ref={swipe.surfaceRef}
+        ref={surfaceRef}
         className="swipe-row-surface"
         onClick={onSelect}
         style={{ cursor: 'pointer', padding: 14 }}
-        {...(canSwipe ? swipe.handlers : {})}
+        {...(canSwipe ? handlers : {})}
       >
         <div className="flex items-center gap-2 flex-wrap">
           <span className={st.cls}>{st.label}</span>
@@ -224,15 +225,27 @@ function CopyPillButton({ title, content }: { title: string; content: string }) 
    Pill Detail (side panel on wide, bottom sheet on mobile)
    ================================================================== */
 function PillDetail({
-  pill, onClose, onAction, saving,
+  pill, onClose, onAction, saving, onSchedule,
 }: {
   pill: Pill;
   onClose: () => void;
-  onAction: (action: 'approve' | 'reject' | 'cancel' | 'edit' | 'delete' | 'publish' | 'generate-cover' | 'generate-cover-auto' | 'upload-cover' | 'remove-cover') => void;
+  onSchedule: (iso: string) => void;
+  onAction: (action: 'reject' | 'cancel' | 'edit' | 'delete' | 'publish' | 'generate-cover' | 'generate-cover-auto' | 'upload-cover' | 'remove-cover') => void;
   saving: boolean;
 }) {
   const st = statusPill(pill.status);
   const cat = categoryPill(pill.pill_category);
+  const [when, setWhen] = useState(() => {
+    const saved = Date.parse(pill.scheduled_at || '');
+    return romeInput(new Date(saved > Date.now() ? saved : Math.ceil((Date.now() + 15 * 60000) / 300000) * 300000));
+  });
+  const instant = romeInstant(when);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const future = instant && Date.parse(instant) > now;
   const ctr = pill.impressions > 0 ? ((pill.views / pill.impressions) * 100).toFixed(1) : '-';
   const avgReadTime = pill.total_reads > 0 ? Math.round(pill.total_read_time_ms / pill.total_reads / 1000) : 0;
 
@@ -308,6 +321,32 @@ function PillDetail({
       </div>
 
       {/* Timestamps */}
+      <div className="grid grid-cols-2 gap-2">
+        {pill.status !== 'published' && (
+          <section className="card card-body col-span-2 grid gap-3 min-w-0">
+            <label className="typ-label">Pubblicazione e notifica · Ora di Roma
+              <input className="input mt-2 w-full min-w-0" type="datetime-local"
+                value={when} onChange={e => setWhen(e.target.value)} />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {[15, 30, 60].map(minutes => (
+                <button key={minutes} className="btn btn-ghost btn-sm" disabled={saving}
+                  onClick={() => setWhen(romeInput(new Date(Date.now() + minutes * 60000)))}>
+                  +{minutes} min
+                </button>
+              ))}
+            </div>
+            {!future && <p className="typ-caption" role="status">Scegli un orario futuro valido per programmare.</p>}
+            <button className="btn btn-primary" disabled={saving || !future}
+              onClick={() => instant && onSchedule(instant)}>
+              <Clock className="w-4 h-4" /> {pill.status === 'scheduled' ? 'Riprogramma' : 'Programma'}
+            </button>
+            <button className="btn btn-ghost" disabled={saving} onClick={() => onAction('publish')}>
+              <Zap className="w-4 h-4" /> Pubblica ora
+            </button>
+          </section>
+        )}
+      </div>
       <div className="card card-body grid grid-cols-2 gap-x-3 gap-y-2">
         <div>
           <div className="typ-micro">Generata da</div>
@@ -377,45 +416,21 @@ function PillDetail({
         </a>
       )}
 
-      {/* Actions */}
       <div className="grid grid-cols-2 gap-2">
         {pill.status === 'draft' && (
-          <>
-            <button className="btn btn-primary" disabled={saving} onClick={() => onAction('approve')}>
-              <Check className="w-4 h-4" /> Approva
-            </button>
-            <button className="btn btn-ghost" disabled={saving} onClick={() => onAction('publish')}>
-              <Zap className="w-4 h-4" /> Pubblica ora
-            </button>
-            <button className="btn btn-danger col-span-2" disabled={saving} onClick={() => onAction('reject')}>
-              <Ban className="w-4 h-4" /> Rifiuta
-            </button>
-          </>
+          <button className="btn btn-danger col-span-2" disabled={saving} onClick={() => onAction('reject')}>
+            <Ban className="w-4 h-4" /> Rifiuta
+          </button>
         )}
-        {pill.status === 'scheduled' && (
-          <>
-            <button className="btn btn-primary" disabled={saving} onClick={() => onAction('publish')}>
-              <Zap className="w-4 h-4" /> Pubblica
-            </button>
-            <button className="btn btn-ghost" disabled={saving} onClick={() => onAction('cancel')}>
-              <Undo2 className="w-4 h-4" /> Torna draft
-            </button>
-          </>
+        {(pill.status === 'scheduled' || pill.status === 'rejected') && (
+          <button className="btn btn-ghost col-span-2" disabled={saving} onClick={() => onAction('cancel')}>
+            <Undo2 className="w-4 h-4" /> Torna in bozza
+          </button>
         )}
         {pill.status === 'published' && (
           <button className="btn btn-ghost col-span-2" disabled={saving} onClick={() => onAction('cancel')}>
             <Undo2 className="w-4 h-4" /> Depubblica
           </button>
-        )}
-        {pill.status === 'rejected' && (
-          <>
-            <button className="btn btn-primary" disabled={saving} onClick={() => onAction('approve')}>
-              <Check className="w-4 h-4" /> Approva
-            </button>
-            <button className="btn btn-ghost" disabled={saving} onClick={() => onAction('cancel')}>
-              <Undo2 className="w-4 h-4" /> Riapri (in draft)
-            </button>
-          </>
         )}
         <button className="btn btn-ghost" disabled={saving} onClick={() => onAction('edit')}>
           <Pencil className="w-4 h-4" /> Modifica
@@ -443,13 +458,6 @@ function PillForm({
   const [content, setContent] = useState(initial?.content || '');
   const [type, setType] = useState<string>(initial?.type || 'update');
   const [pillCategory, setPillCategory] = useState(initial?.pill_category || '');
-  const [scheduledAt, setScheduledAt] = useState(() => {
-    if (!initial?.scheduled_at) return '';
-    const d = new Date(initial.scheduled_at);
-    const offset = d.getTimezoneOffset();
-    const local = new Date(d.getTime() - offset * 60000);
-    return local.toISOString().slice(0, 16);
-  });
   const [imageUrl, setImageUrl] = useState(initial?.image_url || '');
   const [sourceAttribution, setSourceAttribution] = useState(initial?.source_attribution || '');
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -489,7 +497,6 @@ function PillForm({
       content,
       type: type as Pill['type'],
       pill_category: pillCategory || null,
-      scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
       image_url: imageUrl || null,
       source_attribution: sourceAttribution.trim() || null,
     });
@@ -535,11 +542,6 @@ function PillForm({
             {PILL_CATEGORIES.map(c => <option key={c} value={c}>{c.toUpperCase()}</option>)}
           </select>
         </div>
-      </div>
-
-      <div>
-        <label className="typ-micro block mb-1.5">Programmata (opzionale)</label>
-        <input type="datetime-local" className="input" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} />
       </div>
 
       <div>
@@ -790,6 +792,16 @@ export default function PillsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    if (!pills.some(p => p.status === 'scheduled')) return;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || !pills.some(p => p.status === 'scheduled' && Date.parse(p.scheduled_at || '') <= Date.now())) return;
+      const refreshed = await getPills();
+      if (refreshed.length) setPills(refreshed);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [pills]);
+
   const filtered = useMemo(() => pills.filter(p => {
     if (filterStatus && p.status !== filterStatus) return false;
     if (filterCategory && p.pill_category !== filterCategory) return false;
@@ -826,8 +838,9 @@ export default function PillsPage() {
   const doCreate = async (data: Partial<Pill>) => {
     setSaving(true);
     try {
-      await createPill(data);
-      showToast('success', 'Pill creata');
+      const created = await createPill(data);
+      setSelectedPill(created);
+      showToast('success', 'Bozza salvata · Scegli quando pubblicarla');
       await load();
       setView('list');
     } catch (e) { showToast('error', (e as Error).message); }
@@ -857,7 +870,7 @@ export default function PillsPage() {
     finally { setSaving(false); }
   };
 
-  const handleQuickApprove = (pill: Pill) => doUpdate(pill.id, { status: 'scheduled' }, 'Pill approvata');
+  const handleQuickApprove = (pill: Pill) => setSelectedPill(pill);
   const handleQuickReject  = (pill: Pill) => doUpdate(pill.id, { status: 'rejected' }, 'Pill rifiutata');
 
   const manualCoverInputRef = useRef<HTMLInputElement>(null);
@@ -924,12 +937,11 @@ export default function PillsPage() {
     void doGenerateCover(pill, files);
   };
 
-  const handleAction = (pill: Pill, action: 'approve' | 'reject' | 'cancel' | 'edit' | 'delete' | 'publish' | 'generate-cover' | 'generate-cover-auto' | 'upload-cover' | 'remove-cover') => {
+  const handleAction = (pill: Pill, action: 'reject' | 'cancel' | 'edit' | 'delete' | 'publish' | 'generate-cover' | 'generate-cover-auto' | 'upload-cover' | 'remove-cover') => {
     if (action === 'edit') { setSelectedPill(pill); setView('edit'); return; }
-    if (action === 'approve') return setConfirmModal({ open: true, title: 'Approva', message: `Approvare "${pill.title}"? Verrà programmata.`, variant: 'default', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doUpdate(pill.id, { status: 'scheduled' }, 'Approvata'); } });
     if (action === 'reject')  return setConfirmModal({ open: true, title: 'Rifiuta', message: `Rifiutare "${pill.title}"?`, variant: 'danger', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doUpdate(pill.id, { status: 'rejected' }, 'Rifiutata'); } });
     if (action === 'cancel')  return setConfirmModal({ open: true, title: 'Torna draft', message: `Riportare "${pill.title}" in draft?`, variant: 'default', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doUpdate(pill.id, { status: 'draft' }, 'In draft'); } });
-    if (action === 'publish') return setConfirmModal({ open: true, title: 'Pubblica ora', message: `Pubblicare "${pill.title}" immediatamente?`, variant: 'default', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doUpdate(pill.id, { status: 'published' }, 'Pubblicata'); } });
+    if (action === 'publish') return setConfirmModal({ open: true, title: 'Pubblica ora', message: `Pubblicare "${pill.title}" subito e inviare la notifica?`, variant: 'default', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doUpdate(pill.id, { status: 'published' }, 'Pubblicazione e notifica in coda'); } });
     if (action === 'delete')  return setConfirmModal({ open: true, title: 'Elimina', message: `Eliminare "${pill.title}"? Irreversibile.`, variant: 'danger', onConfirm: () => { setConfirmModal(m => ({ ...m, open: false })); doDelete(pill); } });
     if (action === 'upload-cover') {
       manualCoverPillRef.current = pill;
@@ -1049,7 +1061,7 @@ export default function PillsPage() {
       {/* Hint row (mobile swipe tip) */}
       {!isWide && drafts > 0 && view === 'list' && (
         <div className="typ-caption" style={{ paddingLeft: 4 }}>
-          Swipe → per approvare · swipe ← per rifiutare (solo draft).
+          Swipe → per programmare · swipe ← per rifiutare (solo draft).
         </div>
       )}
 
@@ -1084,6 +1096,8 @@ export default function PillsPage() {
           {isWide && freshSelected && (
             <div className="card card-body" style={{ position: 'sticky', top: 80, alignSelf: 'start', maxHeight: 'calc(100vh - 100px)', overflowY: 'auto' }}>
               <PillDetail
+                key={freshSelected.id + freshSelected.scheduled_at}
+                onSchedule={iso => doUpdate(freshSelected.id, { status: 'scheduled', scheduled_at: iso }, 'Programmata con notifica · ' + fmtDateIT(iso))}
                 pill={freshSelected}
                 onClose={() => setSelectedPill(null)}
                 onAction={(a) => handleAction(freshSelected, a)}
@@ -1101,6 +1115,8 @@ export default function PillsPage() {
           <div className="sheet">
             <div className="sheet-grip" />
             <PillDetail
+                key={freshSelected.id + freshSelected.scheduled_at}
+                onSchedule={iso => doUpdate(freshSelected.id, { status: 'scheduled', scheduled_at: iso }, 'Programmata con notifica · ' + fmtDateIT(iso))}
               pill={freshSelected}
               onClose={() => setSelectedPill(null)}
               onAction={(a) => handleAction(freshSelected, a)}

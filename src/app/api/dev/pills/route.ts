@@ -1,3 +1,4 @@
+import { publicationPatch } from '@/lib/pillSchedule';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 
@@ -116,25 +117,27 @@ export async function PATCH(request: Request) {
 
   const { id, ...updates } = body;
 
-  // Keep published_at in sync with status transitions.
-  // When moving BACK from 'published' (or into any non-published state)
-  // we reset published_at so the detail view doesn't show a stale timestamp.
-  if (updates.status === 'published') {
-    updates.is_published = true;
-    updates.published_at = new Date().toISOString();
-  } else if (updates.status === 'scheduled' || updates.status === 'draft' || updates.status === 'rejected') {
-    updates.is_published = false;
-    updates.published_at = null;
+  // Publication fields may only change together, through an explicit action.
+  const scheduledAt = updates.scheduled_at;
+  delete updates.is_published;
+  delete updates.published_at;
+  delete updates.scheduled_at;
+  if (updates.status !== undefined) {
+    try {
+      Object.assign(updates, publicationPatch(updates.status, scheduledAt));
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
   }
 
   updates.updated_at = new Date().toISOString();
 
-  const { data, error } = await supabaseServer
-    .from('pills')
-    .update(updates)
-    .eq('id', id)
-    .select()
-    .single();
+  let query = supabaseServer.from('pills').update(updates).eq('id', id);
+  if (updates.status === 'scheduled') query = query.in('status', ['draft', 'scheduled', 'rejected']);
+  const { data, error } = await query.select().maybeSingle();
+  if (!data && !error) {
+    return NextResponse.json({ error: 'Pill già pubblicata o non disponibile. Aggiorna la lista.' }, { status: 409 });
+  }
 
   if (error) {
     console.error('Error updating pill:', error);
