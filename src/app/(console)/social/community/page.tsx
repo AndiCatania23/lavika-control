@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Clock3, Inbox, LockKeyhole, MessageCircle, RefreshCw, ThumbsUp } from 'lucide-react';
 import { controlAuthFetch } from '@/lib/control-auth-fetch';
+import { supabase } from '@/lib/supabaseClient';
 import styles from '../community-ux.module.css';
 
 type Item = {
@@ -15,9 +16,33 @@ type Item = {
   body_digest: string;
   created_at: string;
   expires_at: string;
+  context_available_for_lookup?: boolean;
 };
 type Filter = 'pending' | 'finished';
 type Action = 'claim' | 'reviewed' | 'rejected';
+type ContextData = { comment: { excerpt: string; time: string | null; possiblyTruncated: boolean }; post: { time: string | null } };
+type ContextState = { id: string; state: 'loading' } | { id: string; state: 'ready'; data: ContextData; validUntil: number } | { id: string; state: 'error'; message: string };
+
+function parseContextData(v: unknown): ContextData | null {
+  if (!v || typeof v !== 'object') return null;
+  const x = v as {comment?: Record<string, unknown>; post?: Record<string, unknown>};
+  const validTime = (t: unknown): t is string | null => t === null || typeof t === 'string' && Number.isFinite(Date.parse(t));
+  if (!x.comment || !x.post || typeof x.comment.excerpt !== 'string' || x.comment.excerpt.length > 2000 ||
+      typeof x.comment.possiblyTruncated !== 'boolean' || !validTime(x.comment.time) || !validTime(x.post.time)) return null;
+  return {comment: {excerpt: x.comment.excerpt, time: x.comment.time, possiblyTruncated: x.comment.possiblyTruncated}, post: {time: x.post.time}};
+}
+
+function contextError(code: unknown, status: number) {
+  if (status === 401) return 'Sessione scaduta. Accedi nuovamente a Control.';
+  if (status === 403) return 'Accesso al contesto non disponibile.';
+  if (status === 429) return 'Limite temporaneo. Riprova più tardi.';
+  if (code === 'provider_reauth_required') return 'Il collegamento Instagram richiede una verifica. Nessuna azione è stata inviata.';
+  if (code === 'ownership_unverified' || code === 'bounded_incomplete') return 'Post o commento non individuati nella ricerca limitata.';
+  if (code === 'comment_unavailable') return 'Commento non disponibile o non incluso nelle pagine consultate.';
+  if (status === 404) return 'Contesto non disponibile per questa proposta.';
+  return 'Collegamento non disponibile al momento.';
+}
+
 
 const STATE = {
   proposed: { label: 'Da rivedere', badge: 'pill-info' },
@@ -40,7 +65,9 @@ function dateLabel(s: string) {
   }).format(d);
 }
 
-function ProposalCard({ item, locked, onDecide }: { item: Item; locked: boolean; onDecide: (i: Item, a: Action) => void }) {
+function ProposalCard({ item, locked, onDecide, context, onContext }: {
+  item: Item; locked: boolean; onDecide: (i: Item, a: Action) => void; context: ContextState | null; onContext: (i: Item) => void
+}) {
   const type = KIND[item.kind];
   const state = STATE[item.state];
   const Icon = type.icon;
@@ -69,7 +96,30 @@ function ProposalCard({ item, locked, onDecide }: { item: Item; locked: boolean;
             </p>
           </div>
         </div>
-        <div className="vstack" style={{ gap: 'var(--s1)', minWidth: 0 }}>
+        {item.context_available_for_lookup === true && isPending(item) && !expired && (
+          <div className="vstack" style={{ gap: 'var(--s2)', minWidth: 0 }}>
+            <button type="button" className="btn btn-ghost self-start" aria-expanded={!!context} aria-controls={'context-' + item.id}
+              onClick={() => onContext(item)} disabled={locked}>{context ? 'Chiudi contesto' : 'Apri contesto originale'}</button>
+            {context && (
+              <div id={'context-' + item.id} className="rounded-[var(--r)] vstack" style={{ background: 'var(--card-muted)', padding: 'var(--s3)', minWidth: 0, gap: 'var(--s2)' }}>
+                {context.state === 'loading' ? <p role="status" className="typ-caption">Recupero il contesto…</p>
+                  : context.state === 'error' ? <p role="status" className="typ-caption">{context.message}</p>
+                  : context.validUntil > Date.now() ? (
+                    <>
+                      <p role="status" className="typ-label">Contesto ritrovato ora</p>
+                      <blockquote className="typ-body" style={{margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>
+                        {context.data.comment.excerpt}{context.data.comment.possiblyTruncated ? '…' : ''}
+                      </blockquote>
+                      {context.data.comment.possiblyTruncated && <p className="typ-caption">Estratto del commento.</p>}
+                      <p className="typ-caption">Commento: {context.data.comment.time ? dateLabel(context.data.comment.time) : 'Data non disponibile'} · Post: {context.data.post.time ? dateLabel(context.data.post.time) : 'Data non disponibile'}</p>
+                      <p className="typ-caption">Testo restituito ora dal collegamento. Non dimostra lo stato di visibilità o l’esatta versione al momento della proposta.</p>
+                    </>
+                  ) : <p role="status" className="typ-caption">Contesto scaduto.</p>}
+              </div>
+            )}
+          </div>
+        )}
+        {item.context_available_for_lookup !== true && <div className="vstack" style={{ gap: 'var(--s1)', minWidth: 0 }}>
           <p className="typ-label">
             {item.evidence_verified ? 'Verifica tecnica registrata' : 'Contesto non verificato'}
           </p>
@@ -80,7 +130,7 @@ function ProposalCard({ item, locked, onDecide }: { item: Item; locked: boolean;
                 ? 'Il contenuto originale non è visibile in questa coda.'
                 : 'Il commento originale e il post non sono visibili in questa coda.'}
           </p>
-        </div>
+        </div>}
         <div className="flex items-center gap-2 flex-wrap typ-caption" style={{ borderTop: '1px solid var(--hairline-soft)', paddingTop: 'var(--s3)' }}>
           <Clock3 size={15} aria-hidden />
           <span>{expired ? 'Proposta scaduta' : `Visibile fino al ${dateLabel(item.expires_at)}`}</span>
@@ -120,6 +170,67 @@ export default function Community() {
   const [now, setNow] = useState(() => Date.now());
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const actionErrorRef = useRef<HTMLParagraphElement>(null);
+  const [context, setContext] = useState<ContextState | null>(null);
+  const contextRequest = useRef<{id: string; controller: AbortController; expiresAt: number; paneTimer?: number} | null>(null);
+  const closeContext = useCallback(() => {
+    const current=contextRequest.current;
+    if(current?.paneTimer!==undefined)window.clearTimeout(current.paneTimer);
+    current?.controller.abort();
+    contextRequest.current = null;
+    setContext(null);
+  }, []);
+
+  useEffect(() => {
+    // No original content survives auth changes or component disposal.
+    const { data: subscription } = supabase.auth.onAuthStateChange(event => {
+      if (event !== 'INITIAL_SESSION') closeContext();
+    });
+    const onVisibility = () => { if (document.visibilityState === 'hidden') closeContext(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      subscription.subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
+      const current=contextRequest.current;
+      if(current?.paneTimer!==undefined)window.clearTimeout(current.paneTimer);
+      current?.controller.abort();
+      contextRequest.current = null;
+    };
+  }, [closeContext]);
+
+  useEffect(() => {
+    const current = contextRequest.current;
+    if (current && (current.expiresAt <= now || !items.some(i => i.id === current.id && i.context_available_for_lookup === true && isPending(i)))) closeContext();
+  }, [items, now, closeContext]);
+
+  function openContext(i: Item) {
+    if (contextRequest.current?.id === i.id) { closeContext(); return; }
+    const expiresAt = Date.parse(i.expires_at);
+    if (busy || loading || i.context_available_for_lookup !== true || !isPending(i) || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+    closeContext();
+    const request: NonNullable<typeof contextRequest.current> = { id: i.id, controller: new AbortController(), expiresAt };
+    contextRequest.current = request;
+    setContext({ id: i.id, state: 'loading' });
+    // Exactly one explicit click initiates the fetch. No effect/request retry or prefetch.
+    const current = () => contextRequest.current === request && !request.controller.signal.aborted && request.expiresAt > Date.now();
+    controlAuthFetch('/api/social/community/proposals/' + encodeURIComponent(i.id) + '/context', { signal: request.controller.signal })
+      .then(async r => {
+        const body = await r.json().catch(() => null);
+        if (!current()) return;
+        const parsed = r.ok && body?.code === 'verified_context' ? parseContextData(body.data) : null;
+        if (parsed) {
+          const until: unknown=body.validUntil,now=Date.now();
+          if(typeof until!=='number'||!Number.isSafeInteger(until)||until<=now||until>now+300000) { closeContext(); return; }
+          const validUntil=Math.min(until,request.expiresAt,now+300000);
+          if(validUntil<=now) { closeContext(); return; }
+          request.expiresAt=validUntil;
+          request.paneTimer=window.setTimeout(()=>{if(contextRequest.current===request)closeContext();},Math.max(0,validUntil-Date.now()));
+          setContext({ id: i.id, state: 'ready', data: parsed, validUntil });
+        }
+        else setContext({ id: i.id, state: 'error', message: contextError(body?.code, r.status) });
+      })
+      .catch(() => { if (current()) setContext({ id: i.id, state: 'error', message: 'Collegamento non disponibile al momento.' }); });
+  }
+
 
   // The endpoint returns only non-expired records, but an open tab can outlive
   // an item. Recompute locally at the next expiry (and on resume/focus).
@@ -174,10 +285,11 @@ export default function Community() {
     return () => { active = false; controller.abort(); };
   }, [rev]);
 
-  function refresh() { setNotice(''); setActionError(''); setRev(n => n + 1); }
+  function refresh() { closeContext(); setNotice(''); setActionError(''); setRev(n => n + 1); }
 
   async function decide(i: Item, action: Action) {
     if (busy || loading || Date.parse(i.expires_at) <= Date.now()) return;
+    closeContext();
     setBusy(true);
     setNotice('');
     setActionError('');
@@ -239,9 +351,9 @@ export default function Community() {
         <>
           <div className="flex gap-2 flex-wrap" role="group" aria-label="Filtra proposte">
             <button type="button" aria-pressed={filter === 'pending'} className={'btn ' + (filter === 'pending' ? 'btn-primary' : 'btn-ghost')}
-              onClick={() => setFilter('pending')}>Da rivedere <span className="typ-mono">{pending.length}</span></button>
+              onClick={() => { closeContext(); setFilter('pending'); }}>Da rivedere <span className="typ-mono">{pending.length}</span></button>
             <button type="button" aria-pressed={filter === 'finished'} className={'btn ' + (filter === 'finished' ? 'btn-primary' : 'btn-ghost')}
-              onClick={() => setFilter('finished')}>Già gestite <span className="typ-mono">{finished.length}</span></button>
+              onClick={() => { closeContext(); setFilter('finished'); }}>Già gestite <span className="typ-mono">{finished.length}</span></button>
           </div>
           {items.length === 50 && <p className="typ-caption">Mostrate fino a 50 proposte non scadute.</p>}
           {actionError && <p ref={actionErrorRef} role="alert" tabIndex={-1} className={"typ-label " + styles.feedback}>{actionError}</p>}
@@ -259,7 +371,7 @@ export default function Community() {
             </div>
           ) : (
             <div className="vstack" style={{ gap: 'var(--s3)' }}>
-              {visible.map(i => <ProposalCard key={i.id} item={i} locked={busy || loading} onDecide={decide} />)}
+              {visible.map(i => <ProposalCard key={i.id} item={i} locked={busy || loading} onDecide={decide} context={context?.id === i.id ? context : null} onContext={openContext} />)}
             </div>
           )}
         </>

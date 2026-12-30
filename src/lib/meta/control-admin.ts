@@ -18,16 +18,17 @@ export async function verifyControlAdmin(request:Request, backend:AuthBackend|nu
     return {ok:true,id:user.id};
   }catch{return {ok:false,status:503,code:'Autenticazione non disponibile'}}
 }
-const actual:AuthBackend|null=supabaseServer?{
+function authBackend(client:typeof supabaseServer):AuthBackend|null{return client?{
   async identity(token){
-    const {data,error}=await supabaseServer!.auth.getUser(token);
+    const {data,error}=await client.auth.getUser(token);
     if(error||!data.user)return null;
     return {id:data.user.id};
   },
   async isAdmin(id){
-    const {data,error}=await supabaseServer!.from('dev_admins').select('user_id').eq('user_id',id).limit(1).maybeSingle();
+    const {data,error}=await client.from('dev_admins').select('user_id').eq('user_id',id).limit(1).maybeSingle();
     if(error)throw Error('admin lookup failed');
     return data?.user_id===id;
   }
-}:null;
-export function requireControlAdmin(request:Request){return verifyControlAdmin(request,actual)}
+}:null;}
+const actual=authBackend(supabaseServer);
+export function requireControlAdmin(request:Request, scopedClient?:typeof supabaseServer){return verifyControlAdmin(request,scopedClient===undefined?actual:authBackend(scopedClient))}
