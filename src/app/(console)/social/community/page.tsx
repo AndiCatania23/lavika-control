@@ -65,6 +65,78 @@ function dateLabel(s: string) {
   }).format(d);
 }
 
+// The local draft is mounted only inside a verified, current reply context.
+// No network, persistence, agent feedback or outbound action occurs here.
+function PrivateReplyEditor({ item, validUntil, locked }: { item: Item; validUntil: number; locked: boolean }) {
+  const original = item.suggested_text ?? '';
+  const [draft, setDraft] = useState(original);
+  const [editing, setEditing] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
+  const lifecycle = useRef(0);
+  const copying = useRef(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreEditFocus = useRef(false);
+  useEffect(() => {
+    if (editing) {
+      textarea.current?.focus();
+    } else if (restoreEditFocus.current) {
+      restoreEditFocus.current = false;
+      editButton.current?.focus();
+    }
+  }, [editing]);
+  useEffect(() => {
+    lifecycle.current += 1;
+    return () => { lifecycle.current += 1; };
+  }, []);
+  const current = () => validUntil > Date.now() && Date.parse(item.expires_at) > Date.now();
+  function changeDraft(next: string) {
+    setDraft(next);
+    setCopyState('idle');
+  }
+  async function copyReply() {
+    if (locked || copying.current || !current() || !draft.trim() || document.visibilityState !== 'visible') return;
+    if (!navigator.clipboard?.writeText) { setCopyState('error'); return; }
+    copying.current = true;
+    const generation = lifecycle.current;
+    setCopyState('copying');
+    try {
+      await navigator.clipboard.writeText(draft);
+      if (lifecycle.current === generation && current() && document.visibilityState === 'visible') setCopyState('copied');
+    } catch {
+      if (lifecycle.current === generation && current() && document.visibilityState === 'visible') setCopyState('error');
+    } finally { copying.current = false; }
+  }
+  const editable = !locked && copyState !== 'copying';
+  return (
+    <section className="rounded-[var(--r)] vstack" aria-label="Risposta da copiare"
+      style={{ border: '1px solid var(--hairline-soft)', padding: 'var(--s3)', minWidth: 0, gap: 'var(--s2)' }}>
+      <p className="typ-label">Personalizza la risposta</p>
+      <p className="typ-caption">Invio diretto non disponibile. Puoi copiare il testo e pubblicarlo tu su Instagram.</p>
+      {!editing ? (
+        <div className="flex flex-wrap gap-2">
+          <button ref={editButton} type="button" className="btn btn-ghost w-full md:w-auto" disabled={!editable} onClick={() => {setEditing(true);setCopyState('idle');}}>Modifica il testo</button>
+          <button type="button" className="btn btn-primary w-full md:w-auto" disabled={!editable || !draft.trim()} onClick={copyReply}>Copia risposta proposta</button>
+        </div>
+      ) : (
+        <>
+          <label htmlFor={'reply-draft-' + item.id} className="typ-label">La tua risposta (bozza locale)</label>
+          <textarea ref={textarea} id={'reply-draft-' + item.id} className={styles.replyEditor} rows={4} value={draft}
+            aria-describedby={'reply-local-' + item.id} disabled={!editable} spellCheck={false} autoCorrect="off" autoComplete="off" autoCapitalize="off" onChange={e => changeDraft(e.target.value)} />
+          <p id={'reply-local-' + item.id} className="typ-caption">Non salvata: chiudendo il contesto, cambiando pagina o alla scadenza, perdi la modifica. La proposta originale resta invariata.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-primary w-full md:w-auto" disabled={!editable || !draft.trim()} onClick={copyReply}>Copia la tua risposta</button>
+            <button type="button" className="btn btn-ghost w-full md:w-auto" disabled={!editable} onClick={() => {restoreEditFocus.current = true;changeDraft(original);setEditing(false);}}>Annulla modifica</button>
+          </div>
+        </>
+      )}
+      {copyState === 'copied' && <p role="status" className="typ-caption">Copiata negli appunti, non inviata su Instagram.</p>}
+      {copyState === 'error' && <p role="alert" className="typ-caption">Copia non riuscita. Seleziona il testo e copialo manualmente.</p>}
+      {copyState === 'copying' && <p role="status" className="typ-caption">Copia in corso…</p>}
+    </section>
+  );
+}
+
 function ProposalCard({ item, locked, onDecide, context, onContext }: {
   item: Item; locked: boolean; onDecide: (i: Item, a: Action) => void; context: ContextState | null; onContext: (i: Item) => void
 }) {
@@ -119,6 +191,8 @@ function ProposalCard({ item, locked, onDecide, context, onContext }: {
             )}
           </div>
         )}
+        {item.kind === 'reply' && item.context_available_for_lookup === true && isPending(item) && !expired && context?.state === 'ready' && context.validUntil > Date.now()
+          && <PrivateReplyEditor key={item.id + ':' + item.body_digest + ':' + context.validUntil} item={item} validUntil={context.validUntil} locked={locked} />}
         {item.context_available_for_lookup !== true && <div className="vstack" style={{ gap: 'var(--s1)', minWidth: 0 }}>
           <p className="typ-label">
             {item.evidence_verified ? 'Verifica tecnica registrata' : 'Contesto non verificato'}
@@ -335,7 +409,7 @@ export default function Community() {
         <LockKeyhole size={20} className="shrink-0 mt-0.5" style={{ color: 'var(--text-muted-hi)' }} aria-hidden />
         <div className="min-w-0">
           <p className="typ-label" style={{ margin: 0 }}>Solo revisione privata</p>
-          <p className="typ-caption mt-1">Questa non è la posta di Instagram. Qui puoi rivedere o scartare proposte, senza mai inviare risposte o mettere Mi piace.</p>
+          <p className="typ-caption mt-1">Questa non è la posta di Instagram. Qui puoi rivedere o scartare proposte. Per i commenti con contesto disponibile, puoi anche modificare e copiare il testo. Nessuna risposta o Mi piace parte da Control.</p>
         </div>
       </aside>
 
