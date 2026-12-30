@@ -1,0 +1,22 @@
+/* Scoped to Community and Social overview: retain the existing accent and
+   theme; use a high-contrast ink instead of changing the global tokens. */
+.surface :global(.btn-primary) {
+  color: var(--n-900);
+}
+.surface :global(.btn-primary:hover) {
+  color: var(--n-900);
+}
+.surface :global(.btn):focus-visible,
+.surface a:focus-visible,
+.feedback:focus-visible {
+  outline: 2px solid var(--text-hi);
+  outline-offset: 3px;
+}
+.surface .status {
+  /* Existing semantic tints are decorative, not text contrast. */
+  color: var(--text-hi);
+}
+.surface .feedback {
+  color: var(--text-hi);
+  overflow-wrap: anywhere;
+}

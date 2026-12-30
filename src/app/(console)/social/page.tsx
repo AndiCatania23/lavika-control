@@ -1,11 +1,12 @@
 'use client';
 import { controlAuthFetch } from '@/lib/control-auth-fetch';
+import styles from './community-ux.module.css';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
   Wand2, CalendarDays, Inbox, ArrowRight, Megaphone,
-  Instagram, Facebook, CheckCircle2, FolderOpen,
+  Instagram, Facebook, Link2, FolderOpen,
   TrendingUp, TrendingDown, Minus, BarChart3, Sparkles,
 } from 'lucide-react';
 
@@ -294,8 +295,8 @@ export default function SocialHubPage() {
       href: '/social/community',
       icon: Inbox,
       title: 'Community',
-      desc: 'Proposte private, nessun invio automatico.',
-      stat: 'Revisione',
+      desc: 'Rivedi proposte, senza invii.',
+      stat: 'Solo revisione',
       accent: 'var(--info)',
       live: true,
     },
@@ -311,8 +312,8 @@ export default function SocialHubPage() {
     {
       href: '/social/inbox',
       icon: Inbox,
-      title: 'Inbox',
-      desc: 'Commenti e DM aggregati. AI reply nel brand voice.',
+      title: 'Inbox completa',
+      desc: 'Commenti e messaggi: non attiva.',
       stat: 'Prossimamente',
       accent: 'var(--ok)',
       live: false,
@@ -320,7 +321,7 @@ export default function SocialHubPage() {
   ];
 
   return (
-    <div className="vstack" style={{ gap: 'var(--s5)' }}>
+    <div className={"vstack " + styles.surface} style={{ gap: 'var(--s5)' }}>
       {/* Header — mobile: stack verticale, tablet+: row */}
       <div className="hub-header">
         <div className="hub-header-title">
@@ -333,12 +334,12 @@ export default function SocialHubPage() {
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 4,
                 padding: '3px 9px', fontSize: 11, textDecoration: 'none', color: 'var(--text)',
-                background: 'color-mix(in oklab, var(--ok) 10%, var(--card))',
-                borderColor: 'color-mix(in oklab, var(--ok) 30%, var(--hairline-soft))',
+                background: 'var(--card)',
+                borderColor: 'var(--hairline-soft)',
               }}
             >
-              <CheckCircle2 className="w-3 h-3" style={{ color: 'var(--ok)' }} />
-              Connesso
+              <Link2 className="w-3 h-3" style={{ color: 'var(--text-muted-hi)' }} aria-hidden />
+              Connessioni
             </Link>
             {/* Platform mini-pills inline */}
             <div className="hub-platform-inline flex items-center gap-1.5">
@@ -358,7 +359,7 @@ export default function SocialHubPage() {
             </div>
           </div>
           <p className="typ-caption mt-1" style={{ margin: '4px 0 0 0' }}>
-            Crea, schedula e monitora i contenuti dei canali LAVIKA.
+            Crea, gestisci e monitora i contenuti dei canali LAVIKA.
           </p>
         </div>
         <Link href="/social/composer" className="btn btn-primary hub-cta">
@@ -377,7 +378,7 @@ export default function SocialHubPage() {
       {/* Footer note */}
       <div className="card card-body" style={{ background: 'var(--card-muted)', borderColor: 'var(--hairline-soft)' }}>
         <p className="typ-caption" style={{ margin: 0 }}>
-          ✓ <strong>Composer · Bozze · Insights attivi.</strong> Calendar e Inbox prossimamente.
+          ✓ <strong>Composer · Bozze · Insights · Community attivi.</strong> Community è una coda di proposte; Inbox completa e Calendar non disponibili.
           Per pubblicare apri una bozza e premi &ldquo;Pubblica subito&rdquo;.
         </p>
       </div>
