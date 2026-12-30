@@ -33,15 +33,44 @@ function usagePercent(headers){
  const read=k=>{try{return JSON.parse(headers.get(k)??'{}')}catch{return {}}};
  return Math.max(0,...['x-app-usage','x-page-usage','x-business-use-case-usage'].flatMap(k=>gather(read(k))));
 }
+// Next/Vercel may wrap a zero-byte POST in a non-null ReadableStream and expose
+// an internal request URL origin. Origin is the configured browser origin; never
+// trust Host or forwarded headers for authorization. Reject any body byte, even
+// with Content-Length: 0. No buffering, no arbitrary body parsing.
+async function emptyBody(req) {
+ if(req.body===null)return true;
+ if(req.bodyUsed||req.body.locked)return false;
+ const deadline=new AbortController();
+ const timer=setTimeout(()=>deadline.abort(),1000);
+ const signal=AbortSignal.any([req.signal,deadline.signal]);
+ if(signal.aborted){clearTimeout(timer);return false;}
+ const reader=req.body.getReader();
+ let onAbort;
+ const abort=new Promise(resolve=>{onAbort=()=>resolve(null);signal.addEventListener('abort',onAbort,{once:true});if(signal.aborted)onAbort()});
+ try{
+  for(let n=0;n<4;n++){
+   const r=await Promise.race([reader.read(),abort]);
+   if(!r||signal.aborted)return false;
+   if(r.value&&r.value.byteLength!==0)return false;
+   if(r.done)return true;
+  }
+  return false;
+ }catch{return false}finally{
+  clearTimeout(timer);signal.removeEventListener('abort',onAbort);
+  // Cancel an unfinished stream without waiting on network input.
+  reader.cancel().catch(()=>{});
+ }
+}
 // Narrow explicit server-only POST action: only outward GETs; no request body, no IDs supplied other than proposal UUID.
 // No successful proof cached, stored, or available for immediate send; user-facing scope evidence only.
 export function makeReadinessHandler(deps) {
  const now=deps.now??Date.now;
  return async function handler(req){
   if(req.method!=='POST')return result(405,'method_not_allowed');
-  if(req.headers.get('origin')!==deps.origin||new URL(req.url).origin!==deps.origin||req.url.includes('?')||req.url.includes('#')||req.body!==null||req.headers.has('transfer-encoding')||(req.headers.has('content-length')&&req.headers.get('content-length')!=='0'))return result(400,'invalid_request');
+  if(req.headers.get('origin')!==deps.origin||(req.headers.has('sec-fetch-site')&&req.headers.get('sec-fetch-site')!=='same-origin')||req.url.includes('?')||req.url.includes('#')||req.headers.has('transfer-encoding')||(req.headers.has('content-length')&&req.headers.get('content-length')!=='0'))return result(400,'invalid_request');
   const match=/^\/api\/social\/community\/proposals\/([a-f0-9-]{36})\/reply-readiness$/.exec(new URL(req.url).pathname);
   if(!match||!UUID.test(match[1]))return result(400,'invalid_request');
+  if(!await emptyBody(req))return result(400,'invalid_request');
   // Dependency implementation must verify active getUser+getClaims session and configured owner UUID, not just admin.
   if(deps.enabled?.()!==true)return result(503,'disabled');
   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(25000)]),deadline=now()+25000;
