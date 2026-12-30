@@ -1,3 +1,4 @@
+import { requireControlAdmin } from '@/lib/meta/control-admin';
 import { NextResponse } from 'next/server';
 import { getMetaConfig, getFbPageInfo, getIgAccountInfo, debugPageToken, MetaApiError } from '@/lib/meta/client';
 
@@ -6,7 +7,9 @@ import { getMetaConfig, getFbPageInfo, getIgAccountInfo, debugPageToken, MetaApi
  * Verifica che le env Meta siano configurate e che il Page Access Token
  * sia valido. Restituisce info su FB Page + IG Business + scadenza token.
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireControlAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.code, ok: false }, { status: auth.status, headers: { 'Cache-Control': 'private, no-store' } });
   const cfg = getMetaConfig();
   if (!cfg) {
     return NextResponse.json({
@@ -49,7 +52,6 @@ export async function GET() {
         name: page.name,
         category: page.category,
         followers: page.followers_count ?? page.fan_count,
-        picture: page.picture?.data?.url,
       },
       igAccount: {
         id: ig.id,
@@ -58,22 +60,19 @@ export async function GET() {
         followers: ig.followers_count,
         following: ig.follows_count,
         mediaCount: ig.media_count,
-        biography: ig.biography,
-        profilePicture: ig.profile_picture_url,
       },
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
     if (err instanceof MetaApiError) {
       return NextResponse.json({
         ok: false,
-        error: err.message,
-        meta: err.meta,
+        error: "Verifica Meta non riuscita",
         httpStatus: err.httpStatus,
       }, { status: 502 });
     }
     return NextResponse.json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Errore sconosciuto',
+      error: 'Verifica Meta non riuscita',
     }, { status: 500 });
   }
 }

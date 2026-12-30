@@ -1,4 +1,5 @@
 'use client';
+import { controlAuthFetch } from '@/lib/control-auth-fetch';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -261,7 +262,7 @@ export default function SocialHubPage() {
     let cancelled = false;
     Promise.all([
       fetch('/api/social/drafts/stats').then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch('/api/social/insights/summary').then(r => r.ok ? r.json() : null).catch(() => null),
+      controlAuthFetch('/api/social/insights/summary').then(r => r.ok ? r.json() : null).catch(() => null),
     ]).then(([s, i]) => {
       if (cancelled) return;
       if (s) setStats(s);

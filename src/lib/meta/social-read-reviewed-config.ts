@@ -1,0 +1,2 @@
+// Reviewed from existing LAVIKA health/config attestation, 2026-12-30; public business IDs, no secrets.
+export const reviewedSocialRead={"pageId":"967527889784323","igId":"17841446982517114","scopes":["read_insights","instagram_basic","instagram_manage_comments","instagram_manage_insights","instagram_manage_messages","pages_read_engagement","pages_manage_metadata","pages_read_user_content"],"canary":["igMedia","fbPosts","igComments","fbComments","igInbox","igMessages"]} as const;

@@ -1,3 +1,4 @@
+import { requireControlAdmin } from '@/lib/meta/control-admin';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 import { datasetFreshness } from '@/lib/social-insights/freshness';
@@ -9,7 +10,9 @@ import { datasetFreshness } from '@/lib/social-insights/freshness';
  * Restituisce solo i campi essenziali pre-aggregati dalla view
  * v_social_insights_summary (~500 byte di payload).
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireControlAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.code, ok: false }, { status: auth.status, headers: { 'Cache-Control': 'private, no-store' } });
   if (!supabaseServer) {
     return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   }
@@ -34,7 +37,7 @@ export async function GET() {
 
   const { data, error } = summaryResult;
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: "Insights non disponibili" }, { status: 500, headers: { "Cache-Control": "private, no-store" } });
 
   const rows = (data ?? []) as Array<{
     platform: 'instagram' | 'facebook';
@@ -101,5 +104,5 @@ export async function GET() {
       account: accountStatus,
       posts: postsStatus,
     },
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

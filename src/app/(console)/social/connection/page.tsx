@@ -1,4 +1,5 @@
 'use client';
+import { controlAuthFetch } from '@/lib/control-auth-fetch';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -35,7 +36,7 @@ export default function ConnectionStatusPage() {
 
   useEffect(() => {
     setLoading(true);
-    fetch('/api/social/meta/test', { cache: 'no-store' })
+    controlAuthFetch('/api/social/meta/test', { cache: 'no-store' })
       .then(r => r.json())
       .then(d => setData(d))
       .catch(err => setData({ ok: false, error: err instanceof Error ? err.message : 'Errore' }))
@@ -60,6 +61,7 @@ export default function ConnectionStatusPage() {
 
       <div>
         <h1 className="typ-h1">Stato Connessione Meta</h1>
+        <Link href="/social/read" className="btn btn-ghost btn-sm">Commenti e messaggi (sola lettura)</Link>
         <p className="typ-caption mt-1">
           Verifica integrazione Facebook + Instagram via Page Access Token (single-account, no OAuth runtime).
         </p>
