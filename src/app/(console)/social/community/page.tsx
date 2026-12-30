@@ -17,6 +17,7 @@ type Item = {
   created_at: string;
   expires_at: string;
   context_available_for_lookup?: boolean;
+  reply_readiness_available?: boolean;
 };
 type Filter = 'pending' | 'finished';
 type Action = 'claim' | 'reviewed' | 'rejected';
@@ -137,6 +138,31 @@ function PrivateReplyEditor({ item, validUntil, locked }: { item: Item; validUnt
   );
 }
 
+// Explicit read-only provider check. Nothing is sent and no readiness proof is retained.
+function ReplyReadinessCheck({item,validUntil,locked}:{item:Item;validUntil:number;locked:boolean}) {
+  const request = useRef<AbortController|null>(null);
+  const [state,setState]=useState<'idle'|'loading'|'observed'|'unavailable'>('idle');
+  useEffect(()=>()=>{request.current?.abort();request.current=null;},[]);
+  const current=()=>validUntil>Date.now()&&Date.parse(item.expires_at)>Date.now()&&document.visibilityState==='visible';
+  async function check() {
+    if(locked||state==='loading'||request.current||!current())return;
+    const controller=new AbortController();request.current=controller;setState('loading');
+    try{
+      const response=await controlAuthFetch('/api/social/community/proposals/'+encodeURIComponent(item.id)+'/reply-readiness',{method:'POST',signal:controller.signal});
+      const data=await response.json().catch(()=>null);
+      if(request.current===controller&&!controller.signal.aborted&&current())setState(response.ok&&data?.code==='comment_read_capability_observed'?'observed':'unavailable');
+    }catch{if(request.current===controller&&!controller.signal.aborted&&current())setState('unavailable');}
+    finally{if(request.current===controller)request.current=null;}
+  }
+  return <section className="rounded-[var(--r)] vstack" aria-label="Verifica collegamento Instagram" style={{border:'1px solid var(--hairline-soft)',padding:'var(--s3)',minWidth:0,gap:'var(--s2)'}}>
+    <p className="typ-label">Collegamento risposte Instagram</p>
+    <p className="typ-caption">La verifica controlla solo il collegamento al commento. Non invia nulla.</p>
+    <button type="button" className="btn btn-ghost self-start" disabled={locked} aria-disabled={locked||state==='loading'} onClick={check}>{state==='loading'?'Verifica in corso…':'Verifica collegamento'}</button>
+    {state==='observed'&&<p role="status" className="typ-caption">Lettura del commento verificata. L’invio diretto non è ancora attivo.</p>}
+    {state==='unavailable'&&<p role="status" className="typ-caption">Verifica non disponibile per questo commento. Puoi usare la copia manuale; nessuna azione è stata inviata.</p>}
+  </section>;
+}
+
 function ProposalCard({ item, locked, onDecide, context, onContext }: {
   item: Item; locked: boolean; onDecide: (i: Item, a: Action) => void; context: ContextState | null; onContext: (i: Item) => void
 }) {
@@ -192,7 +218,9 @@ function ProposalCard({ item, locked, onDecide, context, onContext }: {
           </div>
         )}
         {item.kind === 'reply' && item.context_available_for_lookup === true && isPending(item) && !expired && context?.state === 'ready' && context.validUntil > Date.now()
-          && <PrivateReplyEditor key={item.id + ':' + item.body_digest + ':' + context.validUntil} item={item} validUntil={context.validUntil} locked={locked} />}
+          && <PrivateReplyEditor key={'editor:' + item.id + ':' + item.body_digest + ':' + context.validUntil} item={item} validUntil={context.validUntil} locked={locked} />}
+        {item.reply_readiness_available === true && item.kind === 'reply' && item.context_available_for_lookup === true && isPending(item) && !expired && context?.state === 'ready' && context.validUntil > Date.now()
+          && <ReplyReadinessCheck key={'readiness:' + item.id + ':' + item.body_digest + ':' + context.validUntil} item={item} validUntil={context.validUntil} locked={locked} />}
         {item.context_available_for_lookup !== true && <div className="vstack" style={{ gap: 'var(--s1)', minWidth: 0 }}>
           <p className="typ-label">
             {item.evidence_verified ? 'Verifica tecnica registrata' : 'Contesto non verificato'}
