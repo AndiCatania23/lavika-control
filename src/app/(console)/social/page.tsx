@@ -291,6 +291,15 @@ export default function SocialHubPage() {
       live: true,
     },
     {
+      href: '/social/community',
+      icon: Inbox,
+      title: 'Community',
+      desc: 'Proposte private, nessun invio automatico.',
+      stat: 'Revisione',
+      accent: 'var(--info)',
+      live: true,
+    },
+    {
       href: '/social/calendar',
       icon: CalendarDays,
       title: 'Calendar',
