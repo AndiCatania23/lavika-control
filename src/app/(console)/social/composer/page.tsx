@@ -237,6 +237,7 @@ function ComposerInner() {
           <ArrowLeft className="w-4 h-4" /> Social
         </Link>
         <div className="grow" />
+        <Link href="/social/drafts" className="btn btn-primary btn-sm">Bozze e storico</Link>
       </div>
 
       <div>
