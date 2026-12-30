@@ -39,7 +39,7 @@ interface DiagnosticsData { database: { connected: boolean }; }
 
 interface MacStatus {
   daemon: { name: string; state: 'online' | 'stale' | 'offline' | 'unknown'; lastSeenAt: string | null; ageSeconds: number | null; hostname: string | null; };
-  queue: { pending: number; pendingStuck: number; running: number; success24h: number; failed24h: number };
+  queue: { pending: number; pendingStuck: number; running: number; success24h: number; failed24h: number; openFailed24h:number|null };
   sources: Array<{ source: string; lastRunAt: string | null; lastStatus: string | null; lastSuccessAt: string | null }>;
 }
 
@@ -105,7 +105,7 @@ export default function DashboardPage() {
       fetch('/api/dev/overview',          { cache: 'no-store' }).then(r => r.json() as Promise<{ kpis?: OverviewKpi[] }>).then(p => setKpis(p.kpis ?? [])).catch(() => {}),
       fetch('/api/jobs/runs',             { cache: 'no-store' }).then(r => r.json() as Promise<DashboardRun[]>).then(p => setRuns((p ?? []).slice(0, 5))).catch(() => {}),
       fetch('/api/dev/diagnostics',       { cache: 'no-store' }).then(r => r.json() as Promise<DiagnosticsData>).then(p => setDiagnostics(p)).catch(() => {}),
-      fetch('/api/dev/mac-status',        { cache: 'no-store' }).then(r => r.json() as Promise<MacStatus>).then(p => setMacStatus(p)).catch(() => {}),
+      fetch('/api/dev/mac-status',        { cache: 'no-store' }).then(r => {if(!r.ok)throw Error('Unavailable');return r.json() as Promise<MacStatus>;}).then(p => setMacStatus(p)).catch(() => setMacStatus(null)),
       fetch('/api/dev/r2/summary?fast=1', { cache: 'no-store' }).then(r => r.json() as Promise<R2Summary>).then(p => setR2Summary(p)).catch(() => {}),
       fetch('/api/dev/pills',             { cache: 'no-store' }).then(r => r.json() as Promise<Pill[]>).then(p => setPills(p ?? [])).catch(() => {}),
       fetch('/api/dev/pod/printful/orphans', { cache: 'no-store' }).then(r => r.json() as Promise<{ count?: number }>).then(p => setPrintfulOrphans(p?.count ?? 0)).catch(() => {}),
@@ -129,7 +129,7 @@ export default function DashboardPage() {
   }, [loadData]);
 
   const { drafts, scheduledToday, flaggedDrafts } = useMemo(() => countDraftsAndScheduled(pills), [pills]);
-  const errors24h = macStatus?.queue.failed24h ?? 0;
+  const errors24h = macStatus?.queue?.openFailed24h ?? null;
   const pendingStuck = macStatus?.queue.pendingStuck ?? 0;
 
   // Actions for inbox hero
@@ -140,9 +140,9 @@ export default function DashboardPage() {
       urgent: flaggedDrafts.length > 0, href: '/pills?filter=draft',
       hint: flaggedDrafts.length > 0 ? `${flaggedDrafts.length} con audit flag` : 'Da revisionare',
     });
-    if (errors24h > 0) items.push({
-      key: 'errors', icon: <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />, label: 'Errori sync', count: errors24h,
-      urgent: true, href: '/errors', hint: 'Ultime 24h',
+    if (errors24h!==null&&errors24h > 0) items.push({
+      key: 'errors', icon: <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />, label: 'Errori sync aperti', count: errors24h,
+      urgent: true, href: '/errors', hint: 'Aperti · ultime 24h',
     });
     if (pendingStuck > 0) items.push({
       key: 'stuck', icon: <Hourglass className="w-5 h-5" strokeWidth={1.75} />, label: 'Job bloccati', count: pendingStuck,
@@ -192,14 +192,15 @@ export default function DashboardPage() {
         <div className="card-head">
           <div>
             <div className="typ-micro">Le tue azioni</div>
-            <div className="typ-h2 mt-1">{actions.length > 0 ? `${actions.length} da sistemare` : 'Tutto tranquillo'}</div>
+            <div className="typ-h2 mt-1">{actions.length > 0 ? `${actions.length} da sistemare` : errors24h===null?'Registro errori non disponibile':'Tutto tranquillo'}</div>
           </div>
-          {actions.length === 0 && <CheckCircle2 className="w-6 h-6 text-[color:var(--ok)]" />}
+          {actions.length === 0 && errors24h!==null && <CheckCircle2 className="w-6 h-6 text-[color:var(--ok)]" />}
         </div>
         <div className="card-body">
+          {errors24h===null&&actions.length>0&&<p role='alert' className='typ-caption'>Registro errori non disponibile.</p>}
           {actions.length === 0 ? (
             <p className="typ-body text-[color:var(--text-muted)]">
-              Nessuna pill in attesa, zero errori, nessun job bloccato. Puoi proseguire senza interventi urgenti.
+              {errors24h===null?'Non è possibile confermare lo stato degli errori. Riprova.':'Nessuna pill in attesa, zero errori aperti nelle ultime 24 ore, nessun job bloccato. Puoi proseguire senza interventi urgenti.'}
             </p>
           ) : (
             <div

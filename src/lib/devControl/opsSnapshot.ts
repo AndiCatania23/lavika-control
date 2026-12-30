@@ -1,3 +1,4 @@
+import {availableCount} from '@/lib/sync-error-resolution-policy';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +34,7 @@ export interface OpsSnapshot {
       running: number;
       success24h: number;
       failed24h: number;
+      openFailed24h:number|null;
     };
   };
   season: {
@@ -351,19 +353,20 @@ async function getMacStatus(now: number): Promise<OpsSnapshot['mac']> {
   if (!supabaseServer) {
     return {
       daemon: { state: 'unknown', lastSeenAt: null, ageSeconds: null, hostname: null, pid: null },
-      queue: { pending: 0, pendingStuck: 0, running: 0, success24h: 0, failed24h: 0 },
+      queue: { pending: 0, pendingStuck: 0, running: 0, success24h: 0, failed24h: 0,openFailed24h:null },
     };
   }
 
   const since24h = new Date(now - 24 * 60 * 60 * 1000).toISOString();
   const stuckCutoff = new Date(now - STUCK_MS).toISOString();
-  const [heartbeatRes, pendingRes, pendingStuckRes, runningRes, success24hRes, failed24hRes] = await Promise.all([
+  const [heartbeatRes, pendingRes, pendingStuckRes, runningRes, success24hRes, failed24hRes, openFailedRes] = await Promise.all([
     supabaseServer.from('daemon_heartbeat').select('*').eq('name', 'job-daemon').maybeSingle(),
     supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
     supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'pending').lt('created_at', stuckCutoff),
     supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'running'),
     supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'success').gte('created_at', since24h),
     supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'failed').gte('created_at', since24h),
+    supabaseServer.from('sync_error_register').select('id',{count:'exact',head:true}).eq('status','failed').eq('resolution','open').gte('created_at',since24h),
   ]);
 
   const hb = heartbeatRes.data as { last_seen_at?: string; hostname?: string | null; pid?: number | null } | null;
@@ -384,6 +387,7 @@ async function getMacStatus(now: number): Promise<OpsSnapshot['mac']> {
       running: runningRes.count ?? 0,
       success24h: success24hRes.count ?? 0,
       failed24h: failed24hRes.count ?? 0,
+      openFailed24h:availableCount(openFailedRes),
     },
   };
 }
@@ -504,8 +508,8 @@ export async function getOpsSnapshot(): Promise<OpsSnapshot> {
       {
         key: 'queue',
         label: 'Job queue',
-        state: mac.queue.pendingStuck > 0 || mac.queue.failed24h > 0 ? 'warn' : 'ok',
-        detail: `${mac.queue.pending} pending, ${mac.queue.running} running, ${mac.queue.failed24h} failed 24h`,
+        state: mac.queue.pendingStuck > 0 || mac.queue.openFailed24h===null || mac.queue.openFailed24h > 0 ? 'warn' : 'ok',
+        detail: `${mac.queue.pending} pending, ${mac.queue.running} running, ${mac.queue.openFailed24h??'non disponibile'} aperti 24h · ${mac.queue.failed24h} nello storico`,
       },
       {
         key: 'active-season',

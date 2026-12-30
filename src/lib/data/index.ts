@@ -150,11 +150,12 @@ export async function triggerJob(jobId: string, _jobName: string, triggeredBy: s
   };
 }
 
-export async function getErrorsData(filters?: { severity?: string; source?: string; jobId?: string }): Promise<ErrorLog[]> {
+export async function getErrorsData(filters?: { severity?: string; source?: string; jobId?: string; resolution?:'open'|'resolved'|'all' }): Promise<ErrorLog[]> {
   const params = new URLSearchParams();
   if (filters?.severity) params.set('severity', filters.severity);
   if (filters?.source) params.set('source', filters.source);
   if (filters?.jobId) params.set('jobId', filters.jobId);
+  if(filters?.resolution)params.set('resolution',filters.resolution);
 
   const qs = params.toString();
   const response = await controlAuthFetch(`/api/console/errors${qs ? `?${qs}` : ''}`);
@@ -257,4 +258,9 @@ export async function getGlobalSearchData(query: string, limit: number = 12): Pr
     { cache: 'no-store' }
   );
   return safeJson(response, [] as GlobalSearchResult[]);
+}
+
+export async function recordErrorResolution(error:ErrorLog,action:'resolved'|'reopened',reference:string){
+ const response=await controlAuthFetch('/api/console/errors/resolution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:error.jobRunId,source:error.metadata?.rawSource===null?null:error.source,expected:error.metadata?.resolution??'open',expectedVersion:error.metadata?.resolutionVersion??'none',action,evidenceKind:action==='resolved'?'verified_run':'reopen_review',reference})});
+ if(!response.ok)throw Error(response.status===409?'Stato cambiato o errore non più disponibile. Ricarica.':'Registrazione non disponibile. Ricarica prima di riprovare.');
 }

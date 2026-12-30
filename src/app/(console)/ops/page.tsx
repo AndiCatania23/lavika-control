@@ -148,7 +148,7 @@ export default async function OpsPage() {
         <QuickStatus
           label="Queue"
           value={`${snapshot.mac.queue.pending}`}
-          state={snapshot.mac.queue.pendingStuck > 0 || snapshot.mac.queue.failed24h > 0 ? 'warn' : 'ok'}
+          state={snapshot.mac.queue.pendingStuck > 0 || snapshot.mac.queue.openFailed24h===null || snapshot.mac.queue.openFailed24h > 0 ? 'warn' : 'ok'}
           detail="pending"
         />
         <QuickStatus
@@ -201,7 +201,7 @@ export default async function OpsPage() {
           </div>
           <div className="card-body vstack-tight">
             <MetricRow icon={<Server className="w-4 h-4" />} label="Daemon" value={snapshot.mac.daemon.state} detail={`Heartbeat ${fmtAge(snapshot.mac.daemon.ageSeconds)}`} />
-            <MetricRow icon={<Activity className="w-4 h-4" />} label="Queue" value={`${snapshot.mac.queue.pending} pending`} detail={`${snapshot.mac.queue.running} running · ${snapshot.mac.queue.failed24h} failed 24h`} />
+            <MetricRow icon={<Activity className="w-4 h-4" />} label="Queue" value={`${snapshot.mac.queue.pending} pending`} detail={`${snapshot.mac.queue.running} running · ${snapshot.mac.queue.openFailed24h??'non disponibile'} aperti 24h · ${snapshot.mac.queue.failed24h} nello storico`} />
             <MetricRow icon={<Database className="w-4 h-4" />} label="Host" value={snapshot.mac.daemon.hostname ?? '-'} detail={snapshot.mac.daemon.pid ? `pid ${snapshot.mac.daemon.pid}` : 'pid non disponibile'} />
           </div>
         </div>

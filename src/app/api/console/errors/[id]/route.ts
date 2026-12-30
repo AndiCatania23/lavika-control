@@ -25,6 +25,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!supabaseServer) return NextResponse.json({error:'Registro errori non disponibile'},{status:503,headers});
   try {
 
+  const ledger=await supabaseServer.from('sync_error_register').select('id,status,source,created_at,started_at,error_count,resolution,resolution_at,resolution_evidence,resolution_actor_kind,resolution_version,archived').eq('id',jobId).maybeSingle();
+  if(ledger.error)return NextResponse.json({error:'Registro errori non disponibile'},{status:503,headers});
+  if(!ledger.data)return NextResponse.json(null,{status:404,headers});
   const { data,error } = await supabaseServer
     .from('job_queue')
     .select('id, status, source, created_at, started_at, finished_at, error_count, logs, triggered_by')
@@ -32,7 +35,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     .maybeSingle();
 
   if(error)return NextResponse.json({error:'Registro errori non disponibile'},{status:503,headers});
-  const row = data as JobQueueRow | null;
+  const row = (data??ledger.data) as JobQueueRow | null;
   if (!row || (row.status !== 'failed' && row.status !== 'cancelled')) {
     return NextResponse.json(null, { status: 404,headers });
   }
@@ -43,7 +46,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     source: row.source ?? 'job_queue',
     message: `Sync ${row.status} - ${row.source ?? row.id}`,
     metadata: {
-      jobQueueId: row.id,
+      jobQueueId: row.id,rawSource:row.source,resolution:ledger.data.resolution,resolutionAt:ledger.data.resolution_at,resolutionEvidence:ledger.data.resolution_evidence,resolutionActor:ledger.data.resolution_actor_kind,resolutionVersion:ledger.data.resolution_version,archived:ledger.data.archived,
       triggeredBy: row.triggered_by,
       errorCount: row.error_count,
       logs: row.logs,

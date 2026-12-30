@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import {availableCount} from '@/lib/sync-error-resolution-policy';
 import { supabaseServer } from '@/lib/supabaseServer';
 
 const STUCK_MS = 15 * 60 * 1000;
@@ -24,6 +25,7 @@ interface QueueHealth {
   running: number;
   success24h: number;
   failed24h: number;
+  openFailed24h:number|null;
 }
 
 interface SourceStatus {
@@ -55,7 +57,7 @@ export async function GET() {
   const since24h = new Date(now - 24 * 60 * 60 * 1000).toISOString();
   const stuckCutoff = new Date(now - STUCK_MS).toISOString();
 
-  const [heartbeatRes, pendingRes, pendingStuckRes, runningRes, success24hRes, failed24hRes, recentRunsRes] =
+  const [heartbeatRes, pendingRes, pendingStuckRes, runningRes, success24hRes, failed24hRes, openFailedRes, recentRunsRes] =
     await Promise.all([
       supabaseServer.from('daemon_heartbeat').select('*').eq('name', 'job-daemon').maybeSingle(),
       supabaseServer.from('job_queue').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
@@ -75,6 +77,7 @@ export async function GET() {
         .select('*', { count: 'exact', head: true })
         .eq('status', 'failed')
         .gte('created_at', since24h),
+      supabaseServer.from('sync_error_register').select('id',{count:'exact',head:true}).eq('status','failed').eq('resolution','open').gte('created_at',since24h),
       // Pull enough rows to compute "last run" and "last success" per source — 200 covers many days.
       supabaseServer
         .from('job_queue')
@@ -108,6 +111,7 @@ export async function GET() {
     running: runningRes.count ?? 0,
     success24h: success24hRes.count ?? 0,
     failed24h: failed24hRes.count ?? 0,
+    openFailed24h:availableCount(openFailedRes),
   };
 
   // Derive per-source last status: first row per source (already ordered desc).
@@ -137,5 +141,5 @@ export async function GET() {
   );
 
   const body: MacStatusResponse = { daemon, queue, sources };
-  return NextResponse.json(body);
+  return NextResponse.json(body,{headers:{'Cache-Control':'private, no-store'}});
 }
