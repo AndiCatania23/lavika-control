@@ -1,4 +1,5 @@
 'use client';
+import {controlAuthFetch} from '@/lib/control-auth-fetch';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -53,7 +54,7 @@ export default function DraftsListPage() {
     const params = new URLSearchParams();
     if (statusFilter) params.set('status', statusFilter);
     params.set('limit', '50');
-    fetch(`/api/social/drafts?${params}`, { cache: 'no-store' })
+    controlAuthFetch(`/api/social/drafts?${params}`, { cache: 'no-store' })
       .then(r => r.json())
       .then((d: { items: DraftItem[]; total: number }) => {
         setItems(d.items ?? []);

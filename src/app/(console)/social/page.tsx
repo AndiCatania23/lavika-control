@@ -261,7 +261,7 @@ export default function SocialHubPage() {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      fetch('/api/social/drafts/stats').then(r => r.ok ? r.json() : null).catch(() => null),
+      controlAuthFetch('/api/social/drafts/stats').then(r => r.ok ? r.json() : null).catch(() => null),
       controlAuthFetch('/api/social/insights/summary').then(r => r.ok ? r.json() : null).catch(() => null),
     ]).then(([s, i]) => {
       if (cancelled) return;

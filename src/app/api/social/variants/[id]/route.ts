@@ -1,3 +1,5 @@
+import {requireControlAdmin} from '@/lib/meta/control-admin';
+import {isPrivateRecipe} from '@/lib/social/private-editorial/core';
 import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
@@ -10,6 +12,7 @@ const EDITABLE_FIELDS = new Set(['caption', 'hashtags', 'scheduled_at', 'status'
  * Body: subset of editable fields (caption, hashtags, scheduled_at, status)
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
   const denied = await editorialGuard(req, 'id', id);
@@ -17,6 +20,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const body = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
 
+  const {data:current,error:currentError}=await supabaseServer.from('social_variants').select('asset_meta,status').eq('id',id).maybeSingle();
+  if(currentError||!current)return NextResponse.json({error:'Variant non trovata'},{status:404});
+  if(isPrivateRecipe(current)&&(current.status!=='asset_ready'||Object.keys(body).some(k=>!['caption','hashtags'].includes(k))))return NextResponse.json({error:'Variante privata immutabile o modifica non consentita'},{status:409});
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [k, v] of Object.entries(body)) {
     if (EDITABLE_FIELDS.has(k)) updates[k] = v;
@@ -41,6 +47,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
  *   (evita draft orfani senza varianti)
  */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(_req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
   const denied = await editorialGuard(_req, 'id', id);
@@ -49,13 +56,15 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // Read variant to get asset_url + draft_id
   const { data: variant } = await supabaseServer
     .from('social_variants')
-    .select('id, draft_id, asset_url')
+    .select('id, draft_id, asset_url,asset_meta')
     .eq('id', id)
-    .maybeSingle<{ id: string; draft_id: string; asset_url: string | null }>();
+    .maybeSingle<{ id: string; draft_id: string; asset_url: string | null;asset_meta:{recipe?:string}|null }>();
 
   if (!variant) {
     return NextResponse.json({ ok: true, note: 'già eliminata' });
   }
+
+  if(isPrivateRecipe(variant))return NextResponse.json({error:'Eliminazione privata richiede cleanup verificato'},{status:409});
 
   // 1. Delete R2 asset (best-effort, non bloccante)
   let r2Result = null;

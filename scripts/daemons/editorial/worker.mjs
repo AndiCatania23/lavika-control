@@ -1,7 +1,6 @@
 import { memory } from './direction.mjs';
-import { uploadSlides } from './upload.mjs';
+import { uploadPrivateSlides } from './upload.mjs';
 import { createClient } from '@supabase/supabase-js';
-import { S3Client } from '@aws-sdk/client-s3';
 
 import { produce } from './produce.mjs';
 const env = process.env;
@@ -10,16 +9,10 @@ const db = createClient(
   env.SUPABASE_SERVICE_ROLE_KEY,
   { auth: { persistSession: false } },
 );
-const s3 = new S3Client({
-  region: 'auto',
-  endpoint: 'https://' + env.R2_ACCOUNT_ID + '.r2.cloudflarestorage.com',
-  credentials: {
-    accessKeyId: env.R2_ACCESS_KEY_ID,
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-  },
-});
 async function run() {
-  const { data, error } = await db.rpc('claim_editorial_carousel');
+  if(env.EDITORIAL_PRIVATE_MODE_ENABLED!=='true'||env.EDITORIAL_MANUAL_MODE_ENABLED==='true')return; // Fail closed; do not claim or publish legacy assets.
+  const budget=await db.rpc('private_editorial_storage_budget');if(budget.error||budget.data!==true)throw Error('Budget storage privato non disponibile');
+  const { data, error } = await db.rpc('claim_private_editorial_next');
   if (error) throw error;
   const job = data[0];
   if (!job) return;
@@ -54,7 +47,7 @@ async function run() {
       .select('signature:asset_meta->editorial->>signature')
       .eq('platform', 'instagram')
       .eq('format', 'carousel')
-      .eq('asset_meta->>recipe', 'editorial_v1')
+      .in('asset_meta->>recipe',['editorial_v1','editorial_private_v1'])
       .order('created_at', { ascending: false })
       .limit(3);
     const { files, plan } = await produce(
@@ -64,16 +57,9 @@ async function run() {
       await memory(db),
     );
     await step('Verifica delle immagini caricate');
-    const { urls, previews } = await uploadSlides(s3, id, job.lease, files);
-    plan.previews = previews;
-    await step('Consegna al Composer');
-    const result = await db.rpc('finish_editorial_carousel', {
-      p_id: id,
-      p_lease: job.lease,
-      p_source: pill,
-      p_plan: plan,
-      p_urls: urls,
-    });
+    const manifest=await uploadPrivateSlides(db,id,job.lease,files);
+    await step('Consegna privata al Composer');
+    const result=await db.rpc('finish_editorial_carousel_private',{p_id:id,p_lease:job.lease,p_source:pill,p_plan:plan,p_manifest:manifest});
     if (result.error) throw result.error;
     console.log('Bozza', result.data);
   } catch (e) {

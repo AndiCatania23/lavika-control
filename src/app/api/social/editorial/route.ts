@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import {PRIVATE_MODE} from '@/lib/social/private-editorial/adapter';
 import { supabaseServer as db } from '@/lib/supabaseServer';
 
 const send = (body: object, status = 200) =>
@@ -62,6 +63,7 @@ async function handle(request: Request) {
     });
   if (request.method === 'GET')
     return send(job.data?.status === 'failed' ? job.data : { status: 'idle' });
+  if(!PRIVATE_MODE())return send({error:'Staging privato in pausa; nessuna bozza avviata'},503);
   const pill = await db
     .from('pills')
     .select('id,status,content')

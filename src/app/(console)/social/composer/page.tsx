@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import {controlAuthFetch} from '@/lib/control-auth-fetch';
+import {EditorialCarousel} from '@/components/EditorialCarousel';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -180,9 +182,12 @@ function ComposerInner() {
   };
 
   const canGenerate = selectedCount > 0 && sourceKind !== 'manual' && !!sourceId;
+  const activeFormats=Object.entries(selected).filter(([,on])=>on).map(([key])=>key.split(':')[1]);
+  const carouselSelected=activeFormats.some(f=>f==='carousel'||f==='photo_mode');
+  const onlyEditorialCarousel=sourceKind==='pill'&&activeFormats.length>0&&activeFormats.every(f=>f==='carousel');
 
   const handleGenerate = async () => {
-    if (!canGenerate || generating) return;
+    if (!canGenerate || generating || carouselSelected) return;
     setGenerating(true);
     setGenerateError(null);
 
@@ -211,7 +216,7 @@ function ComposerInner() {
     }
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await controlAuthFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -424,7 +429,11 @@ function ComposerInner() {
       <div>
         <h2 className="typ-label" style={{ marginBottom: 8 }}>3. Genera</h2>
         <div className="card card-body text-center" style={{ padding: 'var(--s5)' }}>
-          {canGenerate ? (
+          {canGenerate && onlyEditorialCarousel ? (
+            <><p className="typ-caption mb-3">Carosello editoriale privato: due varianti in revisione, Instagram e Facebook. Nessuna pubblicazione automatica.</p><EditorialCarousel key={sourceId} pillId={sourceId}/></>
+          ) : canGenerate && carouselSelected ? (
+            <p className="typ-caption">Genera il carosello della Pill separatamente dagli altri formati: seleziona solo Carousel. Per gli episodi, scegli un formato non carousel.</p>
+          ) : canGenerate ? (
             <>
               <p className="typ-caption mb-3">
                 Pronti a generare <strong>{selectedCount}</strong> variant{selectedCount === 1 ? 'e' : 'i'}.

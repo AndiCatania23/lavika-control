@@ -1,5 +1,6 @@
 'use client';
 
+import {PrivateEditorialPreview} from '@/components/PrivateEditorialPreview';
 import {EditorialMemory, type Research} from '@/components/EditorialMemory';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabaseClient';
@@ -64,6 +65,8 @@ interface DraftResponse {
   };
   variants: Variant[];
   source: Source | null;
+  privateReviewDigest?: string|null;
+  privatePublishEnabled?: boolean;
 }
 
 const PLATFORM_META = {
@@ -100,7 +103,7 @@ export default function DraftPreviewPage() {
     setApprovalAction(action);
     try {
       const response = await socialRequest(`/api/social/drafts/${draftId}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, rightsConfirmed }),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, rightsConfirmed,privateReviewDigest:data?.privateReviewDigest }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
@@ -186,7 +189,8 @@ export default function DraftPreviewPage() {
 
   const { draft, variants, source } = data;
   const editorial = variants[0]?.asset_meta?.editorial;
-  const verifyRights = editorial?.sources?.some(s => s.rights === 'da_verificare');
+  const isPrivateDraft=variants.some(v=>v.asset_meta?.recipe==='editorial_private_v1');
+  const verifyRights = isPrivateDraft||editorial?.sources?.some(s => s.rights === 'da_verificare');
   const sourceImage = source?.image_url ?? source?.thumbnail_url;
   const isApproved = Boolean(draft.approved_at) || draft.status === 'approved';
 
@@ -200,7 +204,7 @@ export default function DraftPreviewPage() {
         <button onClick={load} className="btn btn-ghost btn-sm">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Ricarica
         </button>
-        <button
+        {!isPrivateDraft&&<button
           onClick={deleteDraft}
           disabled={deletingDraft}
           className="btn btn-ghost btn-sm"
@@ -209,7 +213,7 @@ export default function DraftPreviewPage() {
           {deletingDraft
             ? <><RefreshCw className="w-4 h-4 animate-spin" /> Eliminazione…</>
             : <><X className="w-4 h-4" /> Elimina pacchetto</>}
-        </button>
+        </button>}
       </div>
 
       <div>
@@ -238,12 +242,12 @@ export default function DraftPreviewPage() {
             <div className="grow min-w-0">
               <h2 id="approval-title" className="typ-label">{isApproved ? 'Pacchetto approvato' : 'Da approvare'}</h2>
               <p className="typ-caption mt-1" style={{ color: 'var(--text-muted)' }}>
-                {isApproved ? 'Le varianti pronte possono essere pubblicate singolarmente.' : 'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
+                {isApproved ? (isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata in pausa. Nessun asset pubblico.':'Le varianti pronte possono essere pubblicate singolarmente.') : 'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
               </p>
             </div>
             {!isApproved && (
               <div className="flex gap-2 flex-wrap w-full sm:w-auto">
-                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null || (verifyRights && !rightsConfirmed)} onClick={() => updateApproval('approve')}>
+                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null || (verifyRights && !rightsConfirmed)||(isPrivateDraft&&!data.privateReviewDigest)} onClick={() => updateApproval('approve')}>
                   {approvalAction === 'approve' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Approva
                 </button>
                 <button className="btn btn-ghost btn-sm grow sm:grow-0" disabled={approvalAction !== null} onClick={() => updateApproval('reject')} style={{ color: 'var(--danger)' }}>
@@ -270,7 +274,7 @@ export default function DraftPreviewPage() {
       {/* Variants */}
       <div className="vstack" style={{ gap: 'var(--s4)' }}>
         {variants.map(v => (
-          <VariantCard key={v.id} variant={v} draftApproved={isApproved || !draft.requires_approval} onChanged={load} />
+          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={isApproved || !draft.requires_approval} onChanged={load} />
         ))}
       </div>
     </div>
@@ -281,7 +285,7 @@ export default function DraftPreviewPage() {
    VariantCard — preview asset + caption editor + publish button
    ────────────────────────────────────────────────────────────────── */
 
-function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; draftApproved: boolean; onChanged: () => void }) {
+function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draftApproved, onChanged }: { variant: Variant; privateReviewDigest:string|null; privatePublishEnabled:boolean; draftApproved: boolean; onChanged: () => void }) {
   const meta = PLATFORM_META[variant.platform] ?? PLATFORM_META.instagram;
   const Icon = meta.Icon;
   const statusInfo = STATUS_LABEL[variant.status];
@@ -293,9 +297,11 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
   const [deleting, setDeleting] = useState(false);
   /** Carousel slide navigation (per asset_urls multi-image) */
   const [slideIdx, setSlideIdx] = useState(0);
-  const slides = variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
-  const webPreview = variant.asset_meta?.editorial?.previews?.[slideIdx];
-  const displayedAssetUrl = slides ? slides[slideIdx] : variant.asset_url;
+  const privateDeck=variant.asset_meta?.recipe==='editorial_private_v1';
+  const privateCount=privateDeck?Math.max(0,Math.min(8,variant.asset_meta?.slides_count??0)):0;
+  const slides = privateDeck?Array.from({length:privateCount},(_,i)=>String(i+1)):variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
+  const webPreview = privateDeck?undefined:variant.asset_meta?.editorial?.previews?.[slideIdx];
+  const displayedAssetUrl = privateDeck?null:slides ? slides[slideIdx] : variant.asset_url;
 
   const captionDirty = captionDraft !== (variant.caption ?? '');
 
@@ -317,12 +323,12 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
   };
 
   const publishNow = async () => {
-    if (publishing) return;
+    if (publishing||(privateDeck&&!privatePublishEnabled)) return;
     if (!confirm(`Pubblicare ora su ${meta.label}? Andrà online subito sulla pagina LAVIKA.`)) return;
     setPublishing(true);
     setActionError(null);
     try {
-      const r = await socialRequest(`/api/social/variants/${variant.id}/publish`, { method: 'POST' });
+      const r = await socialRequest(`/api/social/variants/${variant.id}/publish`, { method: 'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true}) });
       const data = await r.json() as { ok: boolean; error?: string };
       if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
       onChanged();
@@ -349,9 +355,9 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
 
   const isImage = variant.asset_type === 'image';
   const isVideo = variant.asset_type === 'video';
-  const hasAsset = Boolean(variant.asset_url) || Boolean(variant.asset_urls?.length);
-  const assetCanPublish = hasAsset && (variant.status === 'asset_ready' || variant.status === 'scheduled' || variant.status === 'failed');
-  const canPublish = assetCanPublish && draftApproved;
+  const hasAsset = (privateDeck&&privateCount>=2)||Boolean(variant.asset_url) || Boolean(variant.asset_urls?.length);
+  const assetCanPublish = hasAsset && (variant.status === 'asset_ready' || variant.status === 'scheduled' || (!privateDeck&&variant.status === 'failed'));
+  const canPublish = assetCanPublish && draftApproved && (!privateDeck||privatePublishEnabled);
   const isPublished = variant.status === 'published';
 
   // Constrain preview height on mobile so the card stays usable.
@@ -376,6 +382,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           position: 'relative',
         }}>
+          {privateDeck&&privateCount>0&&<PrivateEditorialPreview variantId={variant.id} index={slideIdx+1} total={privateCount} revision={privateReviewDigest}/> }
           {displayedAssetUrl && isImage && (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img key={displayedAssetUrl} src={webPreview || displayedAssetUrl} onError={e=>{if(webPreview && e.currentTarget.src===webPreview)e.currentTarget.src=displayedAssetUrl}} alt={slides ? "Slide "+(slideIdx+1)+" di "+slides.length : ""} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
@@ -545,6 +552,7 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
                 : <><Send className="w-3.5 h-3.5" /> Pubblica subito</>}
             </button>
           )}
+          {privateDeck && draftApproved && !privatePublishEnabled && <span className="typ-caption">Pubblicazione privata in pausa · anteprima protetta</span>}
           {assetCanPublish && !draftApproved && (
             <span className="typ-caption" style={{ color: 'var(--text-muted)' }}>Approva il pacchetto per pubblicare</span>
           )}
@@ -564,9 +572,9 @@ function VariantCard({ variant, draftApproved, onChanged }: { variant: Variant; 
               <button disabled className="btn btn-ghost btn-sm" title="Schedule arriva nel prossimo step">
                 <Clock className="w-3.5 h-3.5" /> Programma
               </button>
-              <button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
+              {!privateDeck&&<button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
                 <Trash2 className="w-3.5 h-3.5" /> Rimuovi
-              </button>
+              </button>}
             </>
           )}
         </div>

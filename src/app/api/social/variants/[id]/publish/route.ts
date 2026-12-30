@@ -1,3 +1,6 @@
+import {isPrivateRecipe,type PrivateClaim} from '@/lib/social/private-editorial/core';
+import {PRIVATE_PUBLISH,privateRpc,publishPrivateClaim} from '@/lib/social/private-editorial/adapter';
+import {requireControlAdmin} from '@/lib/meta/control-admin';
 import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
@@ -56,6 +59,7 @@ function getPublicAssetUrl(req: Request, variantId: string, assetUrl: string): s
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
   const denied = await editorialGuard(req, 'id', id);
@@ -69,6 +73,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   if (vErr || !variant) return NextResponse.json({ error: `Variant non trovata: ${id}` }, { status: 404 });
 
+  if(isPrivateRecipe(variant)){
+    const auth=await requireControlAdmin(req);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status});
+    const body=await req.json().catch(()=>null) as {confirmed?:boolean}|null;
+    if(body?.confirmed!==true)return NextResponse.json({error:'Conferma pubblicazione esplicita'},{status:409});
+    if(!PRIVATE_PUBLISH())return NextResponse.json({error:'Pubblicazione privata non abilitata'},{status:503});
+    let claim:PrivateClaim|null=null;
+    try{claim=await privateRpc('private_editorial_claim',{p_variant:id,p_admin:auth.id,p_confirm:true}) as PrivateClaim|null;
+      if(!claim)return NextResponse.json({error:'Revisione non valida o pubblicazione già iniziata'},{status:409});
+      const result=await publishPrivateClaim(claim);
+      if(await privateRpc('private_editorial_finish',{p_variant:id,p_digest:claim.digest,p_external_id:result.id,p_permalink:result.permalink??null,p_success:true})!==true)throw Error('Esito non registrato');
+      return NextResponse.json({ok:true});
+    }catch{if(claim)try{await privateRpc('private_editorial_finish',{p_variant:id,p_digest:claim.digest,p_external_id:null,p_permalink:null,p_success:false});}catch{/* no retry, ledger persists */}
+      return NextResponse.json({error:'Esito da riconciliare: non ritentare automaticamente'},{status:502});}
+  }
   const { data: draft, error: draftError } = await supabaseServer
     .from('social_drafts')
     .select('requires_approval, approved_at, status')

@@ -1,3 +1,4 @@
+import {requireControlAdmin} from '@/lib/meta/control-admin';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 
@@ -5,7 +6,8 @@ import { supabaseServer } from '@/lib/supabaseServer';
  * GET /api/social/drafts/stats
  * Returns counts for the Social hub dashboard.
  */
-export async function GET() {
+export async function GET(request:Request) {
+  const auth=await requireControlAdmin(request);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) {
     return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   }
@@ -50,5 +52,5 @@ export async function GET() {
     publishedToday: rows.filter(r => r.status === 'published' && new Date(r.created_at).getTime() >= todayMs).length,
   };
 
-  return NextResponse.json(stats);
+  return NextResponse.json(stats,{headers:{'Cache-Control':'private, no-store'}});
 }

@@ -1,3 +1,6 @@
+import {isPrivateRecipe} from '@/lib/social/private-editorial/core';
+import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
+import {requireControlAdmin} from '@/lib/meta/control-admin';
 import { editorialGuard } from '@/lib/social/editorialGuard';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
@@ -10,6 +13,7 @@ import { validateApproval, type ApprovalAction } from '@/lib/social/approval';
  * Used by the Composer page to render the review UI.
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(_req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) {
     return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   }
@@ -92,24 +96,31 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     source = ep;
   }
 
+  let privateReviewDigest:string|null=null;
+  if ((variants??[]).some(isPrivateRecipe)) {
+    if (!PRIVATE_MODE()) return NextResponse.json({ error:'Staging privato non disponibile' },{status:503,headers:{'Cache-Control':'private, no-store'}});
+    try {const v=await privateRpc('private_editorial_digest',{p_draft:id});privateReviewDigest=typeof v==='string'?v:null;}
+    catch {return NextResponse.json({error:'Staging privato non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});}
+  }
   return NextResponse.json({
-    draft,
+    draft,privateReviewDigest,privatePublishEnabled:PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
       latestJob: jobByVariant.get(v.id) ?? null,
       captionJob: captionJobByVariant.get(v.id) ?? null,
     })),
     source,
-  });
+  },{headers:{'Cache-Control':'private, no-store'}});
 }
 
 /** Approva o scarta senza pubblicare: la pubblicazione resta sempre un'azione separata. */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
   const denied = await editorialGuard(req, 'draft_id', id);
   if (denied) return denied;
-  const body = await req.json().catch(() => null) as { rightsConfirmed?: boolean; action?: ApprovalAction } | null;
+  const body = await req.json().catch(() => null) as { rightsConfirmed?: boolean; action?: ApprovalAction; privateReviewDigest?: string } | null;
   if (body?.action !== 'approve' && body?.action !== 'reject') {
     return NextResponse.json({ error: 'Azione non valida' }, { status: 400 });
   }
@@ -122,6 +133,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (variantsError) return NextResponse.json({ error: variantsError.message }, { status: 500 });
 
   const now = new Date().toISOString();
+  const privateDraft=(variants??[]).some(isPrivateRecipe);
+  if(privateDraft){
+    const auth=await requireControlAdmin(req);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status});
+    if(!PRIVATE_MODE())return NextResponse.json({error:'Staging privato non disponibile'},{status:503});
+    if(body.action==='approve'){
+      if(body.rightsConfirmed!==true||typeof body.privateReviewDigest!=='string')return NextResponse.json({error:'Confermare diritti e revisione esatta'},{status:409});
+      try{const approved=await privateRpc('private_editorial_approve',{p_draft:id,p_digest:body.privateReviewDigest,p_admin:auth.id,p_rights:true});return approved===true?NextResponse.json({ok:true}):NextResponse.json({error:'Revisione non più valida; ricarica e verifica'},{status:409});}catch{return NextResponse.json({error:'Approvazione privata non disponibile'},{status:503});}
+    }
+    try{const rejected=await privateRpc('private_editorial_reject',{p_draft:id,p_admin:auth.id});return rejected===true?NextResponse.json({ok:true}):NextResponse.json({error:'Scarto non consentito dopo avvio pubblicazione'},{status:409});}catch{return NextResponse.json({error:'Scarto privato non disponibile'},{status:503});}
+  }
   if (body.action === 'approve') {
     if (variants?.some(v=>v.asset_meta?.editorial?.sources?.some((s:{rights?:string})=>s.rights==='da_verificare')) && body.rightsConfirmed!==true)
       return NextResponse.json({error:'Verifica i diritti fotografici prima di approvare.'},{status:409});
@@ -152,6 +173,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
  * - Cancella draft (cascade su variants + asset_jobs)
  */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const routeAuth=await requireControlAdmin(_req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   const { id } = await params;
   const denied = await editorialGuard(_req, 'draft_id', id);
@@ -160,8 +182,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // Collect asset URLs to cleanup
   const { data: vs } = await supabaseServer
     .from('social_variants')
-    .select('asset_url')
+    .select('asset_url,asset_meta')
     .eq('draft_id', id);
+  if((vs??[]).some(isPrivateRecipe))return NextResponse.json({error:'Eliminazione privata richiede cleanup verificato; nessun asset eliminato'},{status:409});
 
   const urls = (vs ?? []).map(v => v.asset_url).filter(Boolean) as string[];
   const r2Results = urls.length > 0 ? await deleteAssetsFromUrls(urls) : [];

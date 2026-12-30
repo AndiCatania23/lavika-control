@@ -1,3 +1,4 @@
+import {requireControlAdmin} from '@/lib/meta/control-admin';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 
@@ -13,6 +14,7 @@ import { supabaseServer } from '@/lib/supabaseServer';
  * can show "3 ready · 1 publishing · 0 failed" badges).
  */
 export async function GET(request: Request) {
+  const auth=await requireControlAdmin(request);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) {
     return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   }
@@ -80,5 +82,5 @@ export async function GET(request: Request) {
   return NextResponse.json({
     items: enriched,
     total: enriched.length,
-  });
+  },{headers:{'Cache-Control':'private, no-store'}});
 }

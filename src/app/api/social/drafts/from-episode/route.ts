@@ -1,3 +1,5 @@
+import {requireControlAdmin} from '@/lib/meta/control-admin';
+import {isLegacyCarousel} from '@/lib/social/private-editorial/routing';
 import { NextResponse } from 'next/server';
 import { buildDraftFromEpisode, type Platform, type FormatKey } from '@/lib/social/draftBuilder';
 
@@ -19,6 +21,7 @@ interface PostBody {
  * Identico a /from-pill ma sourcing da content_episodes.
  */
 export async function POST(request: Request) {
+  const auth=await requireControlAdmin(request);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status,headers:{'Cache-Control':'private, no-store'}});
   let body: PostBody;
   try {
     body = await request.json() as PostBody;
@@ -31,6 +34,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'variants[] required (at least 1)' }, { status: 400 });
   }
 
+  if(body.variants.some(isLegacyCarousel))return NextResponse.json({error:'Per i caroselli privati usa Crea carosello nella scheda della Pill. Nessun caricamento effettuato.'},{status:409,headers:{'Cache-Control':'private, no-store'}});
   try {
     const result = await buildDraftFromEpisode({
       episodeId: body.episodeId,

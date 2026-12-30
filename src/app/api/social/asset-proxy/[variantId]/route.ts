@@ -28,11 +28,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ variant
     .from('social_variants')
     .select('asset_url, asset_meta')
     .eq('id', variantId)
-    .single<{ asset_url: string | null; asset_meta: { mime?: string } | null }>();
+    .single<{ asset_url: string | null; asset_meta: { mime?: string;recipe?:string } | null }>();
 
   if (error || !variant) {
     return new Response('Variant not found', { status: 404 });
   }
+  if (variant.asset_meta?.recipe==='editorial_private_v1') return new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
   if (!variant.asset_url) {
     return new Response('Asset not yet generated', { status: 409 });
   }
