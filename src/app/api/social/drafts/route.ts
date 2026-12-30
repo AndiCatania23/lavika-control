@@ -26,11 +26,13 @@ export async function GET(request: Request) {
 
   let query = supabaseServer
     .from('social_drafts')
-    .select('*', { count: 'exact' })
+    .select('*,variantGate:social_variants!inner(id)', { count: 'exact' })
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
 
-  if (status) query = query.eq('status', status);
+  if (status === 'published') query = query.eq('variantGate.status', 'published');
+  else if (status) query = query.eq('status', status);
 
   const { data: drafts, error, count } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -39,11 +41,12 @@ export async function GET(request: Request) {
   const draftIds = (drafts ?? []).map(d => d.id);
   let variantsByDraft = new Map<string, { total: number; ready: number; published: number; failed: number; pending: number }>();
   if (draftIds.length > 0) {
-    const { data: variants } = await supabaseServer
+    const { data: variants, error: variantsError } = await supabaseServer
       .from('social_variants')
       .select('draft_id, status, asset_url')
       .in('draft_id', draftIds);
 
+    if (variantsError) return NextResponse.json({error:'Elenco varianti non disponibile'}, {status:503,headers:{'Cache-Control':'private, no-store'}});
     for (const v of variants ?? []) {
       if (!variantsByDraft.has(v.draft_id)) {
         variantsByDraft.set(v.draft_id, { total: 0, ready: 0, published: 0, failed: 0, pending: 0 });
@@ -72,7 +75,7 @@ export async function GET(request: Request) {
 
   // Filter out drafts with 0 variants (orphans — UI doesn't need them)
   const enriched = (drafts ?? [])
-    .map(d => ({
+    .map(({variantGate: _gate, ...d}) => ({
       ...d,
       variantsSummary: variantsByDraft.get(d.id) ?? { total: 0, ready: 0, published: 0, failed: 0, pending: 0 },
       sourceImage: d.source_id ? sourceImages.get(d.source_id) ?? null : null,
@@ -81,6 +84,6 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     items: enriched,
-    total: enriched.length,
+    total: count ?? enriched.length,
   },{headers:{'Cache-Control':'private, no-store'}});
 }

@@ -49,22 +49,28 @@ export default function DraftsListPage() {
   const [filter, setFilter] = useState('');
   const [total, setTotal] = useState(0);
 
-  const load = (statusFilter: string) => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    if (statusFilter) params.set('status', statusFilter);
-    params.set('limit', '50');
-    controlAuthFetch(`/api/social/drafts?${params}`, { cache: 'no-store' })
-      .then(r => r.json())
-      .then((d: { items: DraftItem[]; total: number }) => {
-        setItems(d.items ?? []);
-        setTotal(d.total ?? 0);
-      })
-      .catch(() => { setItems([]); setTotal(0); })
-      .finally(() => setLoading(false));
-  };
+  const [offset, setOffset] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const PAGE_SIZE = 50;
 
-  useEffect(() => { load(filter); }, [filter]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setError(null);
+    const params = new URLSearchParams({limit: String(PAGE_SIZE), offset: String(offset)});
+    if (filter) params.set('status', filter);
+    controlAuthFetch(`/api/social/drafts?${params}`, {cache:'no-store',signal:controller.signal})
+      .then(async r => {
+        if (!r.ok) throw Error(r.status === 401 ? 'Sessione scaduta. Ricarica Control o accedi nuovamente.' : r.status === 403 ? 'Accesso alle bozze non autorizzato.' : 'Elenco temporaneamente non disponibile. Riprova.');
+        return await r.json() as {items: DraftItem[]; total: number};
+      })
+      .then(d => { if (!active) return; if (!Array.isArray(d.items) || !Number.isFinite(d.total)) throw Error('Risposta non valida. Riprova.'); setItems(d.items);setTotal(d.total); })
+      .catch(e => { if (!active) return;setItems([]);setTotal(0);setError(e instanceof Error && e.message === 'Accedi a Control' ? 'Sessione scaduta. Ricarica Control o accedi nuovamente.' : e instanceof Error ? e.message : 'Elenco non disponibile. Riprova.'); })
+      .finally(() => { if(active) setLoading(false); });
+    return () => {active=false;controller.abort();};
+  }, [filter, offset, refresh]);
 
   return (
     <div className="vstack" style={{ gap: 'var(--s5)' }}>
@@ -73,7 +79,7 @@ export default function DraftsListPage() {
           <ArrowLeft className="w-4 h-4" /> Social
         </Link>
         <div className="grow" />
-        <button onClick={() => load(filter)} className="btn btn-ghost btn-sm">
+        <button onClick={() => setRefresh(n => n+1)} className="btn btn-ghost btn-sm">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
         <Link href="/social/composer" className="btn btn-primary btn-sm">
@@ -95,7 +101,7 @@ export default function DraftsListPage() {
           return (
             <button
               key={f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={() => {setOffset(0);setFilter(f.id);}}
               className="btn btn-sm"
               style={{
                 background: active ? 'var(--accent-raw)' : 'var(--card)',
@@ -110,9 +116,14 @@ export default function DraftsListPage() {
         })}
       </div>
 
-      {loading && items.length === 0 ? (
+      {loading ? (
         <div className="flex items-center justify-center h-32">
           <div className="w-7 h-7 border-2 border-[color:var(--accent-raw)] border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : error ? (
+        <div className="card card-body" role="alert" style={{padding:'var(--s5)'}}>
+          <p className="typ-label">Impossibile caricare le bozze</p><p className="typ-caption mt-1">{error}</p>
+          <button onClick={() => setRefresh(n=>n+1)} className="btn btn-primary btn-sm mt-3">Riprova</button>
         </div>
       ) : items.length === 0 ? (
         <div className="card card-body text-center" style={{ padding: 'var(--s5)' }}>
@@ -128,11 +139,15 @@ export default function DraftsListPage() {
       ) : (
         <>
           <div className="typ-caption" style={{ color: 'var(--text-muted)' }}>
-            {total} {total === 1 ? 'bozza' : 'bozze'} {filter ? `(filtro: ${STATUS_FILTERS.find(s => s.id === filter)?.label})` : ''}
+            {offset+1}–{offset+items.length} di {total} {total === 1 ? 'bozza' : 'bozze'} {filter ? `(filtro: ${STATUS_FILTERS.find(s => s.id === filter)?.label})` : ''}
           </div>
           <div className="vstack-tight">
             {items.map(d => <DraftRow key={d.id} draft={d} />)}
           </div>
+          <nav aria-label="Pagine bozze" className="flex gap-2 flex-wrap justify-between">
+            <button type="button" className="btn btn-sm" disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-PAGE_SIZE))}>Precedenti</button>
+            <button type="button" className="btn btn-sm" disabled={offset+PAGE_SIZE>=total} onClick={()=>setOffset(n=>n+PAGE_SIZE)}>Successive</button>
+          </nav>
         </>
       )}
     </div>
