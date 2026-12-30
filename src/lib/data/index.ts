@@ -1,3 +1,4 @@
+import {controlAuthFetch} from '@/lib/control-auth-fetch';
 import type { User } from '@/mocks/users';
 import type { Session } from '@/mocks/sessions';
 import type { Job } from '@/mocks/jobs';
@@ -149,19 +150,23 @@ export async function triggerJob(jobId: string, _jobName: string, triggeredBy: s
   };
 }
 
-export async function getErrorsData(filters?: { severity?: string; source?: string }): Promise<ErrorLog[]> {
+export async function getErrorsData(filters?: { severity?: string; source?: string; jobId?: string }): Promise<ErrorLog[]> {
   const params = new URLSearchParams();
   if (filters?.severity) params.set('severity', filters.severity);
   if (filters?.source) params.set('source', filters.source);
+  if (filters?.jobId) params.set('jobId', filters.jobId);
 
   const qs = params.toString();
-  const response = await fetch(`/api/console/errors${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
-  return safeJson(response, [] as ErrorLog[]);
+  const response = await controlAuthFetch(`/api/console/errors${qs ? `?${qs}` : ''}`);
+  if(!response.ok)throw Error('Registro errori non disponibile');
+  const data=await response.json();if(!Array.isArray(data))throw Error('Registro errori non disponibile');
+  return data as ErrorLog[];
 }
 
 export async function getErrorByIdData(id: string): Promise<ErrorLog | undefined> {
-  const response = await fetch(`/api/console/errors/${id}`, { cache: 'no-store' });
-  if (!response.ok) return undefined;
+  const response = await controlAuthFetch(`/api/console/errors/${encodeURIComponent(id)}`);
+  if(response.status===404)return undefined;
+  if(!response.ok)throw Error('Registro errori non disponibile');
   return response.json() as Promise<ErrorLog>;
 }
 

@@ -15,13 +15,12 @@ export default function ErrorDetailPage() {
   const router = useRouter();
   const [error, setError] = useState<ErrorLog | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unavailable,setUnavailable]=useState(false);
 
   useEffect(() => {
-    const id = params.id as string;
-    getErrorByIdData(id).then(data => {
-      setError(data || null);
-      setLoading(false);
-    });
+    const id = params.id as string;let active=true;setLoading(true);setError(null);setUnavailable(false);
+    getErrorByIdData(id).then(data=>{if(active)setError(data||null);}).catch(()=>{if(active)setUnavailable(true);}).finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
   }, [params.id]);
 
   if (loading) {
@@ -35,7 +34,7 @@ export default function ErrorDetailPage() {
   if (!error) {
     return (
       <div className="card card-body text-center">
-        <p className="typ-caption">Errore non trovato</p>
+        <p className="typ-caption">{unavailable?'Registro errori non disponibile':'Errore non trovato'}</p>
         <button onClick={() => router.push('/errors')} className="btn btn-ghost btn-sm mt-3" style={{ marginLeft: 'auto', marginRight: 'auto' }}>
           Torna agli errori
         </button>

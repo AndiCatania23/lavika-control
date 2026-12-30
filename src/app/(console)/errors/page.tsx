@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getErrorsData, ErrorLog } from '@/lib/data';
+import {viewHiddenIds} from '@/lib/control-errors-policy';
 import { StatusPill } from '@/components/StatusPill';
-import { Search, AlertTriangle, Clock, ChevronRight, X, Database, Trash2 } from 'lucide-react';
+import { Search, AlertTriangle, Clock, ChevronRight, X, Database, EyeOff } from 'lucide-react';
 
 function useIsWide() {
   const [w, setW] = useState<boolean>(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
@@ -29,56 +30,34 @@ export default function ErrorsPage() {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [loadError,setLoadError]=useState(false);
+  const [hiddenIds,setHiddenIds]=useState<string[]>([]);
 
   useEffect(() => {
-    setLoading(true);
+    let active=true;setLoading(true);setLoadError(false);setErrors([]);setSelectedId(null);
     const filters = severityFilter ? { severity: severityFilter } : undefined;
-    getErrorsData(filters).then(data => {
-      setErrors(data);
-      setLoading(false);
-    });
+    getErrorsData(filters).then(data => {if(active)setErrors(data);}).catch(()=>{if(active)setLoadError(true);}).finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
   }, [severityFilter, reloadTick]);
 
-  async function dismissOne(id: string) {
-    setBusy(true);
-    try {
-      const r = await fetch(`/api/console/errors/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
-      if (!r.ok) throw new Error(await r.text());
-      if (selectedId === id) setSelectedId(null);
-      setReloadTick(t => t + 1);
-    } catch (e) {
-      alert(`Errore: ${e instanceof Error ? e.message : 'unknown'}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function dismissAll() {
-    if (!confirm(`Cancellare definitivamente tutti gli errori (${errors.length})? Operazione irreversibile.`)) return;
-    setBusy(true);
-    try {
-      const r = await fetch('/api/console/errors/dismiss-all', { method: 'POST' });
-      if (!r.ok) throw new Error(await r.text());
-      setSelectedId(null);
-      setReloadTick(t => t + 1);
-    } catch (e) {
-      alert(`Errore: ${e instanceof Error ? e.message : 'unknown'}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const filtered = useMemo(() => {
-    if (!search) return errors;
-    const q = search.toLowerCase();
-    return errors.filter(e =>
-      e.message.toLowerCase().includes(q) ||
-      e.source.toLowerCase().includes(q)
-    );
-  }, [errors, search]);
+    const q=search.toLowerCase();const hidden=new Set(hiddenIds);
+    return errors.filter(e=>!hidden.has(e.id)&&(!q||e.message.toLowerCase().includes(q)||e.source.toLowerCase().includes(q)));
+  }, [errors, search, hiddenIds]);
+  function dismissOne(id:string){
+    if(loading||loadError||!filtered.some(e=>e.id===id))return;
+    setHiddenIds(previous=>viewHiddenIds(previous,[id]));
+    if(selectedId===id)setSelectedId(null);
+  }
+  function dismissAll(){
+    if(loading||loadError)return;
+    const exact=filtered.map(e=>e.id);if(!exact.length)return;
+    if(!confirm(`Nascondere ${exact.length} errori visibili solo in questa vista? Lo storico resta disponibile e puoi ripristinarli.`))return;
+    setHiddenIds(previous=>viewHiddenIds(previous,exact));
+    setSelectedId(null);
+  }
 
-  const selected = selectedId ? errors.find(e => e.id === selectedId) ?? null : null;
+  const selected = selectedId ? filtered.find(e => e.id === selectedId) ?? null : null;
 
   return (
     <div className="vstack" style={{ gap: 'var(--s4)' }}>
@@ -96,31 +75,35 @@ export default function ErrorsPage() {
         </div>
         <select value={severityFilter} onChange={e => setSeverityFilter(e.target.value)} className="input" style={{ width: 'auto', minWidth: 140 }}>
           <option value="">Tutte severità</option>
-          <option value="critical">Critico</option>
+
           <option value="error">Errore</option>
           <option value="warning">Avviso</option>
         </select>
-        {errors.length > 0 && (
+        {!loading && !loadError && filtered.length > 0 && (
           <button
             type="button"
             onClick={dismissAll}
-            disabled={busy}
+            disabled={loading || loadError}
             className="btn btn-quiet btn-sm"
-            title="Cancella tutti gli errori storici dal job_queue"
+            title="Nascondi solo gli errori visibili, senza cancellarli"
           >
-            <Trash2 className="w-4 h-4" /> Dismetti tutti
+            <EyeOff className="w-4 h-4" /> Nascondi visibili
           </button>
         )}
       </div>
+      <div className="typ-caption" role="status">La ricerca riguarda al massimo gli ultimi 100 errori della severità selezionata, non tutto lo storico. Nascondere vale solo mentre questa vista è aperta: nessun errore viene cancellato.</div>
+      {hiddenIds.length>0&&<button type="button" className="btn btn-quiet btn-sm" onClick={()=>setHiddenIds([])}>Ripristina tutti ({hiddenIds.length})</button>}
 
       {loading ? (
         <div className="flex items-center justify-center h-32">
           <div className="w-7 h-7 border-2 border-[color:var(--accent-raw)] border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : loadError ? (
+        <div className="card card-body" role="alert"><p>Registro errori non disponibile. Non equivale a zero errori.</p><button className="btn btn-quiet btn-sm" onClick={()=>setReloadTick(t=>t+1)}>Riprova</button></div>
       ) : filtered.length === 0 ? (
         <div className="card card-body text-center">
           <AlertTriangle className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
-          <p className="typ-caption">Nessun errore.</p>
+          <p className="typ-caption">{hiddenIds.length||search||severityFilter?'Nessun errore visibile con questi filtri.':'Nessun errore nell’elenco disponibile.'}</p>
         </div>
       ) : (
         <div className="grid gap-4" style={{ gridTemplateColumns: isWide && selected ? 'minmax(320px, 440px) 1fr' : '1fr' }}>
@@ -161,7 +144,7 @@ export default function ErrorsPage() {
           {/* Detail (wide only inline) */}
           {isWide && selected && (
             <div className="card card-body" style={{ position: 'sticky', top: 80, alignSelf: 'start', maxHeight: 'calc(100vh - 100px)', overflowY: 'auto' }}>
-              <ErrorDetail error={selected} onClose={() => setSelectedId(null)} onOpenRun={(runId) => router.push(`/jobs/runs/${runId}`)} onDismiss={() => dismissOne(selected.id)} busy={busy} />
+              <ErrorDetail error={selected} onClose={() => setSelectedId(null)} onOpenRun={(runId) => router.push(`/jobs/runs/${runId}`)} onDismiss={() => dismissOne(selected.id)} busy={loading || loadError} />
             </div>
           )}
         </div>
@@ -173,7 +156,7 @@ export default function ErrorsPage() {
           <div className="sheet-backdrop" onClick={() => setSelectedId(null)} />
           <div className="sheet" style={{ maxHeight: '92vh' }}>
             <div className="sheet-grip" />
-            <ErrorDetail error={selected} onClose={() => setSelectedId(null)} onOpenRun={(runId) => router.push(`/jobs/runs/${runId}`)} />
+            <ErrorDetail error={selected} onClose={() => setSelectedId(null)} onOpenRun={(runId) => router.push(`/jobs/runs/${runId}`)} onDismiss={() => dismissOne(selected.id)} busy={loading || loadError} />
           </div>
         </>
       )}
@@ -201,9 +184,9 @@ function ErrorDetail({ error, onClose, onOpenRun, onDismiss, busy }: { error: Er
               className="btn btn-quiet btn-sm"
               onClick={onDismiss}
               disabled={busy}
-              title="Cancella questo errore dal job_queue"
+              title="Nascondi questo errore solo in questa vista"
             >
-              <Trash2 className="w-4 h-4" /> Dismetti
+              <EyeOff className="w-4 h-4" /> Nascondi
             </button>
           )}
           <button className="btn btn-quiet btn-icon btn-sm" onClick={onClose} aria-label="Chiudi">

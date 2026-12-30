@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { getJobById, getJobRunsData, getErrorsData, Job, JobRun, ErrorLog } from '@/lib/data';
+import {jobErrorScope,jobScopeKey,jobScopeIsCurrent} from '@/lib/control-errors-policy';
 import { getRunSourceMapping, saveRunSourceMapping } from '@/lib/jobRunSourceRegistry';
 import { StatusPill } from '@/components/StatusPill';
 import {
@@ -67,10 +68,20 @@ export default function JobDetailPage() {
   const [job, setJob] = useState<Job | null>(null);
   const [runs, setRuns] = useState<JobRun[]>([]);
   const [errors, setErrors] = useState<ErrorLog[]>([]);
+  const [errorsUnavailable,setErrorsUnavailable]=useState(false);
   const [visibleErrors, setVisibleErrors] = useState(10);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [formatCovers, setFormatCovers] = useState<Record<string, string>>({});
+  const [loadedScope,setLoadedScope]=useState<string|null>(null);
+  const [loadUnavailable,setLoadUnavailable]=useState(false);
+  const [runUnavailable,setRunUnavailable]=useState(false);
+  const scope=jobScopeKey(jobId,selectedSourceId);
+  const scopeRef=useRef(scope);scopeRef.current=scope;
+  const epochRef=useRef(0);
+  const runLock=useRef(false);
+  const isCurrent=(captured:string,epoch:number)=>jobScopeIsCurrent(captured,scopeRef.current,epoch,epochRef.current);
+  const loadErrors=()=>{const f=jobErrorScope(jobId,selectedSourceId);return f?getErrorsData(f).catch(()=>null):Promise.resolve(null);};
 
   const getJobSummary = (id: string, sourceId?: string | null): JobSummary | null => {
     if (id !== 'job_sync_video') return null;
@@ -92,54 +103,38 @@ export default function JobDetailPage() {
   const jobSummary = getJobSummary(jobId, selectedSourceId);
 
   useEffect(() => {
+    const epoch=++epochRef.current;const captured=scope;
+    setLoading(true);setLoadedScope(null);setLoadUnavailable(false);setRunUnavailable(false);setRunning(false);runLock.current=false;
+    setJob(null);setRuns([]);setErrors([]);setErrorsUnavailable(false);setVisibleErrors(10);setFormatCovers({});
     Promise.all([
       getJobById(jobId),
       getJobRunsData({ jobId }),
-      getErrorsData(),
+      loadErrors(),
       fetch('/api/media/formats').then(r => r.ok ? r.json() as Promise<Array<{ id: string; cover_horizontal_url: string | null }>> : []).catch(() => []),
-    ]).then(([jobData, runsData, errorsData, formatsData]) => {
-      setJob(jobData || null);
-      setRuns(runsData);
-      const filteredErrors = jobData
-        ? errorsData.filter(error => error.source.toLowerCase().includes(jobData.name.toLowerCase()))
-        : errorsData;
-      setErrors(filteredErrors);
-      setVisibleErrors(10);
-      setLoading(false);
-      const covers: Record<string, string> = {};
-      for (const fmt of formatsData) if (fmt.cover_horizontal_url) covers[fmt.id] = fmt.cover_horizontal_url;
-      setFormatCovers(covers);
-    });
-  }, [jobId]);
+    ]).then(([jobData,runsData,errorsData,formatsData])=>{
+      if(!isCurrent(captured,epoch))return;
+      setJob(jobData||null);setRuns(runsData);setErrorsUnavailable(errorsData===null);setErrors(errorsData??[]);setVisibleErrors(10);
+      const covers:Record<string,string>={};for(const fmt of formatsData)if(fmt.cover_horizontal_url)covers[fmt.id]=fmt.cover_horizontal_url;setFormatCovers(covers);
+    }).catch(()=>{if(isCurrent(captured,epoch)){setLoadUnavailable(true);setErrorsUnavailable(true);}}).finally(()=>{if(isCurrent(captured,epoch)){setLoadedScope(captured);setLoading(false);}});
+    return ()=>{epochRef.current++;};
+  },[jobId,selectedSourceId]);
 
-  const handleRun = async () => {
-    if (!job) return;
-    setRunning(true);
-    try {
-      const response = await fetch('/api/jobs', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jobId: job.id, triggeredBy: 'manual', ...(selectedSourceId ? { source: selectedSourceId } : {}) }),
-      });
-      if (response.ok && selectedSourceId) {
-        const payload = await response.json().catch(() => null) as { run?: { id?: string } } | null;
-        const runId = payload?.run?.id;
-        if (runId) saveRunSourceMapping(runId, selectedSourceId);
-      }
-    } catch (error) { console.error('Error triggering job:', error); }
-
-    setTimeout(async () => {
-      const [updatedRuns, updatedErrors] = await Promise.all([
-        getJobRunsData({ jobId }),
-        getErrorsData(),
-      ]);
-      setRuns(updatedRuns);
-      const filteredErrors = job
-        ? updatedErrors.filter(error => error.source.toLowerCase().includes(job.name.toLowerCase()))
-        : updatedErrors;
-      setErrors(filteredErrors);
-      setVisibleErrors(10);
-      setRunning(false);
-    }, 6000);
+  const handleRun=async()=>{
+    const captured=scope,epoch=epochRef.current;
+    if(!job||runLock.current||loadedScope!==captured||!isCurrent(captured,epoch))return;
+    runLock.current=true;setRunning(true);setRunUnavailable(false);
+    try{
+      const response=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobId:job.id,triggeredBy:'manual',...(selectedSourceId?{source:selectedSourceId}:{})})});
+      if(!response.ok)throw Error('Avvio non disponibile');
+      if(selectedSourceId){const payload=await response.json().catch(()=>null) as {run?:{id?:string}}|null;const runId=payload?.run?.id;if(runId)saveRunSourceMapping(runId,selectedSourceId);}
+      if(!isCurrent(captured,epoch))return;
+      await new Promise(resolve=>setTimeout(resolve,6000));
+      if(!isCurrent(captured,epoch))return;
+      const [updatedRuns,updatedErrors]=await Promise.all([getJobRunsData({jobId}),loadErrors()]);
+      if(!isCurrent(captured,epoch))return;
+      setRuns(updatedRuns);setErrorsUnavailable(updatedErrors===null);setErrors(updatedErrors??[]);setVisibleErrors(10);
+    }catch{if(isCurrent(captured,epoch)){setRunUnavailable(true);setErrorsUnavailable(true);}}
+    finally{if(isCurrent(captured,epoch)){runLock.current=false;setRunning(false);}}
   };
 
   const recentRuns = [...runs]
@@ -154,7 +149,7 @@ export default function JobDetailPage() {
   const displayedErrors = errors.slice(0, visibleErrors);
   const hasMoreErrors = errors.length > visibleErrors;
 
-  if (loading) {
+  if (loading || loadedScope!==scope) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-7 h-7 border-2 border-[color:var(--accent-raw)] border-t-transparent rounded-full animate-spin" />
@@ -162,6 +157,7 @@ export default function JobDetailPage() {
     );
   }
 
+  if(loadUnavailable){return <div className="card card-body" role="alert">Dati job non disponibili.</div>;}
   if (!job) {
     return (
       <div className="card card-body text-center">
@@ -280,7 +276,9 @@ export default function JobDetailPage() {
         )}
       </div>
 
+      {runUnavailable&&<p role="alert" className="typ-caption">Avvio o aggiornamento job non confermato. Controlla prima di riprovare.</p>}
       {/* Errors */}
+      {errorsUnavailable&&<p role="alert" className="typ-caption">Registro errori non disponibile.</p>}
       {errors.length > 0 && (
         <div>
           <h2 className="typ-h2 mb-3">Errori ({errors.length})</h2>
