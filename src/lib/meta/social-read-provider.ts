@@ -1,6 +1,7 @@
 import {reviewedSocialRead} from '@/lib/meta/social-read-reviewed-config';
 import {supabaseServer} from '@/lib/supabaseServer';
 import { getMetaConfig } from '@/lib/meta/client';
+import {makeInstagramInboxTransport} from '@/lib/meta/instagram-login-inbox';
 import {socialReadGuard} from '@/lib/meta/social-read-guard-store';
 import { createSocialReader, GraphReply, Transport } from '@/lib/meta/social-read';
 // Explicit reviewed enable-list; undefined -> no Graph reads, no automatic capability test.
@@ -41,7 +42,17 @@ export async function getSocialReader(canary=false){
     // Scopes baseline verified by the protected health route and approved explicitly.
     // Do not debug the token per cold start; provider revocation/errors stop the read.
     const scopes=new Set<string>(reviewedSocialRead.scopes); await socialReadGuard.ownership('lavika-guard-readiness-probe');
-    const reader=createSocialReader({accounts:{ig:cfg.igBusinessId,fb:cfg.pageId},scopes,capabilities:configured,transport:graphReadTransport(cfg.pageAccessToken),guard:socialReadGuard});
+    const igToken=process.env.META_IG_LOGIN_TOKEN;
+    const oldTransport=graphReadTransport(cfg.pageAccessToken);
+    // New login supports only inbox metadata; never send an IG token to Facebook.
+    // Message detail requires separate capability verification; disabled in this release.
+    let transport=oldTransport;
+    if(igToken){
+      configured.delete('igMessages');
+      const inbox=makeInstagramInboxTransport({token:igToken,igId:cfg.igBusinessId,username:'lavikasport',pageId:cfg.pageId,reserve:()=>socialReadGuard.claimBudget(cfg.pageId)});
+      transport=(path,query)=>path===`/${cfg.pageId}/conversations`&&query.platform==='instagram'?inbox(path,query):oldTransport(path,query);
+    }
+    const reader=createSocialReader({accounts:{ig:cfg.igBusinessId,fb:cfg.pageId},scopes,capabilities:configured,transport,guard:socialReadGuard});
     return reader;
    }catch{return null}
  })();
