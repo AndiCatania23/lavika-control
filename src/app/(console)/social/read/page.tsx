@@ -26,7 +26,7 @@ export default function ReadPage(){
   <label><input type="checkbox" checked={canary} disabled={busy} onChange={e=>{setCanary(e.target.checked);setItems([]);setDetail([]);setCursor(null);setStatus('')}}/> Verifica accesso (solo metadati)</label>
   <div className="flex flex-wrap gap-2">{(Object.keys(filters) as Filter[]).map(k=><button key={k} className="btn btn-ghost" disabled={busy} onClick={()=>{setFilter(k);void load(k)}}>{filters[k]}</button>)}</div>
   {status&&<p role="status">{status}</p>}{busy&&<p>Caricamento…</p>}
-  {items.map((i,n)=><div key={i.id} className="flex gap-2"><span>{i.time??'Data non disponibile'}</span><button className="btn btn-sm" disabled={busy||(canary&&filter.endsWith('Inbox'))} onClick={()=>void load(child,i.id,filter.endsWith('Inbox'))}>{filter.endsWith('Inbox')?'Leggi messaggi':'Leggi commenti'} {n+1}</button></div>)}
+  {items.map((i,n)=><div key={i.id} className="flex gap-2"><span>{i.time??'Data non disponibile'}</span><button className="btn btn-sm" disabled={busy||(canary&&filter.endsWith('Inbox'))} onClick={()=>void load(child,i.id,filter.endsWith('Inbox'))}>{filter==='igInbox'?'Ultimo messaggio':filter.endsWith('Inbox')?'Leggi messaggi':'Leggi commenti'} {n+1}</button></div>)}
   {cursor&&<button className="btn" disabled={busy} onClick={()=>void load(filter,undefined,false,cursor)}>Carica altri</button>}
   {detail.map(i=><article key={i.id}><p>{i.time}</p><p style={{whiteSpace:'pre-wrap'}}>{i.text}</p></article>)}
  </div>

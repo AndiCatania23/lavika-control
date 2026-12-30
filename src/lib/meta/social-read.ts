@@ -1,6 +1,6 @@
 /** Server-only, read-only adapters, no arbitrary path/Graph next URLs. */
 import {randomUUID} from 'node:crypto';
-type Operation='igMedia'|'fbPosts'|'igComments'|'fbComments'|'igInbox'|'fbInbox'|'igMessages'|'fbMessages';
+export type Operation='igMedia'|'fbPosts'|'igComments'|'fbComments'|'igInbox'|'fbInbox'|'igMessages'|'fbMessages';
 type Route={platform:'instagram'|'facebook';edge:string;kind:'account'|'page'|'resource';scopes:readonly string[];fields:string;ownedBy?:Operation;params?:Record<string,string>};
 const routes:Record<Operation,Route>={
  igMedia:{platform:'instagram',kind:'account',edge:'media',scopes:['instagram_basic'],fields:'id,timestamp'},
@@ -13,7 +13,7 @@ const routes:Record<Operation,Route>={
  fbMessages:{platform:'facebook',kind:'resource',ownedBy:'fbInbox',edge:'messages',scopes:['pages_messaging','pages_read_engagement','pages_manage_metadata'],fields:'id,created_time,message'},
 };
 export type GraphReply={status:number;errorCode?:number;retryAfterMs?:number;usagePercent?:number;data?:Record<string,unknown>[];paging?:{hasNext:boolean;after?:string}};
-export type Transport=(path:string,query:Record<string,string>)=>Promise<GraphReply>;
+export type Transport=(path:string,query:Record<string,string>,operation?:Operation)=>Promise<GraphReply>;
 const idOk=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_]{1,120}$/.test(v);
 export interface GuardStore {
  ownership(key:string): Promise<boolean>;
@@ -69,7 +69,7 @@ export function createSocialReader({accounts,scopes,capabilities,transport,now=(
    const messageOp=op==='igMessages'||op==='fbMessages';
    const fields=metadataOnly ? r.fields.split(',').filter(f=>!['text','message'].includes(f)).join(',') : messageOp&&!detail?'id,created_time':r.fields;
    try{
-    const res=await transport('/'+id+'/'+r.edge,{fields,limit:'20',...r.params,...(after?{after}:{})});
+    const res=await transport('/'+id+'/'+r.edge,{fields,limit:'20',...r.params,...(after?{after}:{})},op);
     if(res.status===401||res.errorCode===190)return fail(401,'reauth_required');
     if(res.status===403||[10,200,283].includes(res.errorCode??-1))return fail(403,'permissions');
     if(res.status===429||[4,17,32,613,80001,80006].includes(res.errorCode??-1)){
@@ -79,9 +79,9 @@ export function createSocialReader({accounts,scopes,capabilities,transport,now=(
     if(res.status!==200)return fail(503,'provider_unavailable');
     const data=[] as {id:string;time:string|null;text?:string}[];
     for(const v of (res.data??[]).slice(0,20)){
-      if(!idOk(v.id))continue;
+      if(!(op==='igMessages'?typeof v.id==='string'&&/^[A-Za-z0-9_=-]{1,512}$/.test(v.id):idOk(v.id)))continue;
       const stamp=v.timestamp??v.created_time??v.updated_time;
-      const item:{id:string;time:string|null;text?:string}={id:v.id,time:typeof stamp==='string'?stamp:null};
+      const item:{id:string;time:string|null;text?:string}={id:v.id as string,time:typeof stamp==='string'?stamp:null};
       if(op==='igMedia'||op==='fbPosts'||op==='igInbox'||op==='fbInbox'){
         await state.remember(adminId+'|'+op+'|'+v.id);
       }else if(!metadataOnly&&(!messageOp||detail))item.text=String(v.text??v.message??'').slice(0,4000);

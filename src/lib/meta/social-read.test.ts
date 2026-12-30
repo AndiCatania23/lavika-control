@@ -81,3 +81,9 @@ test('canary only returns metadata and denies message detail, even with scopes',
  const m=await f.reader.read('admin',req('?op=igMessages&id=ownedThread&detail=1'),true);
  assert.equal(m.code,'canary_metadata_only');
 });
+
+test('DM ownership stays per principal; no detail before metadata listing',async()=>{
+ const f=fixture();assert.equal((await f.reader.read('admin',req('?op=igMessages&id=ownedThread&detail=1'))).code,'ownership_unverified');
+ assert.equal(f.calls.length,0);await f.reader.read('admin',req('?op=igInbox'));
+ assert.equal((await f.reader.read('second',req('?op=igMessages&id=ownedThread&detail=1'))).code,'ownership_unverified');assert.equal(f.calls.length,1);
+});

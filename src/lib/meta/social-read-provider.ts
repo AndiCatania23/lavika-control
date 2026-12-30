@@ -44,13 +44,14 @@ export async function getSocialReader(canary=false){
     const scopes=new Set<string>(reviewedSocialRead.scopes); await socialReadGuard.ownership('lavika-guard-readiness-probe');
     const igToken=process.env.META_IG_LOGIN_TOKEN;
     const oldTransport=graphReadTransport(cfg.pageAccessToken);
-    // New login supports only inbox metadata; never send an IG token to Facebook.
-    // Message detail requires separate capability verification; disabled in this release.
-    let transport=oldTransport;
+    // Instagram Login is dedicated to inbox and messages; never fall back to publisher credentials.
+    let transport:Transport=oldTransport;
     if(igToken){
-      configured.delete('igMessages');
       const inbox=makeInstagramInboxTransport({token:igToken,igId:cfg.igBusinessId,username:'lavikasport',pageId:cfg.pageId,reserve:()=>socialReadGuard.claimBudget(cfg.pageId)});
-      transport=(path,query)=>path===`/${cfg.pageId}/conversations`&&query.platform==='instagram'?inbox(path,query):oldTransport(path,query);
+      transport=(path,query,op)=>op==='igInbox'||op==='igMessages'?inbox(path,query,op):oldTransport(path,query,op);
+    }else{
+      configured.delete('igInbox');
+      configured.delete('igMessages');
     }
     const reader=createSocialReader({accounts:{ig:cfg.igBusinessId,fb:cfg.pageId},scopes,capabilities:configured,transport,guard:socialReadGuard});
     return reader;
