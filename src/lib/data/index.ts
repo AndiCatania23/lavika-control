@@ -211,12 +211,25 @@ export interface Pill {
   audited_at?: string | null;
 }
 
-export async function getPills(): Promise<Pill[]> {
-  const response = await controlAuthFetch('/api/dev/pills');
+export type DashboardPill = Pick<Pill, 'status' | 'scheduled_at' | 'audit_flags'>;
+export type ComposerPill = Pick<Pill, 'id' | 'title' | 'type' | 'image_url'>;
+
+async function getPillProjection<T>(path:string): Promise<T[]> {
+  const response = await controlAuthFetch(path);
   if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'Sessione non autorizzata. Accedi nuovamente a Control.' : 'Elenco pill non disponibile. Riprova.');
   const data = await response.json();
   if (!Array.isArray(data)) throw new Error('Elenco pill non disponibile. Riprova.');
-  return data as Pill[];
+  return data as T[];
+}
+
+export function getPills(): Promise<Pill[]> {
+  return getPillProjection('/api/dev/pills');
+}
+export function getDashboardPills(): Promise<DashboardPill[]> {
+  return getPillProjection('/api/dev/pills?view=dashboard');
+}
+export function getComposerPills(): Promise<ComposerPill[]> {
+  return getPillProjection('/api/dev/pills?view=composer');
 }
 
 export async function createPill(pill: Partial<Pill>): Promise<Pill> {

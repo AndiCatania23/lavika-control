@@ -857,10 +857,12 @@ function PillsPageInner() {
   }, [load, reviewMode]);
 
   useEffect(() => {
-    if (reviewMode || view !== 'list' || !pills.some(p => p.status === 'scheduled')) return;
+    if (reviewMode || view !== 'list' || loading || !pills.some(p => p.status === 'scheduled')) return;
     let active = true;
+    let inFlight = false;
     const timer = window.setInterval(async () => {
-      if (document.hidden || !pills.some(p => p.status === 'scheduled' && Date.parse(p.scheduled_at || '') <= Date.now())) return;
+      if (inFlight || document.hidden || !pills.some(p => p.status === 'scheduled' && Date.parse(p.scheduled_at || '') <= Date.now())) return;
+      inFlight = true;
       const version = loadVersion.current;
       try {
         const refreshed = await getPills();
@@ -872,10 +874,12 @@ function PillsPageInner() {
         setPills([]);
         setSelectedPill(null);
         setListError('Elenco pill non disponibile. Riprova.');
+      } finally {
+        inFlight = false;
       }
     }, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [pills, reviewMode, view]);
+  }, [pills, reviewMode, view, loading]);
 
   const filtered = useMemo(() => pills.filter(p => {
     if (filterStatus && p.status !== filterStatus) return false;

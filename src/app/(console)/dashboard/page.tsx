@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { getPills, type Pill } from '@/lib/data';
+import { getDashboardPills, type DashboardPill } from '@/lib/data';
 import {
   Pill as PillIcon,
   AlertTriangle,
@@ -66,7 +66,7 @@ function fmtTime(iso: string | null): string {
   return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' });
 }
 
-function countDraftsAndScheduled(pills: Pill[]) {
+function countDraftsAndScheduled(pills: DashboardPill[]) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
   const scheduledToday = pills.filter(p => {
@@ -89,7 +89,7 @@ export default function DashboardPage() {
   const [diagnostics, setDiagnostics] = useState<DiagnosticsData | null>(null);
   const [macStatus, setMacStatus] = useState<MacStatus | null>(null);
   const [r2Summary, setR2Summary] = useState<R2Summary | null>(null);
-  const [pills, setPills] = useState<Pill[] | null>(null);
+  const [pills, setPills] = useState<DashboardPill[] | null>(null);
   const [printfulOrphans, setPrintfulOrphans] = useState<number>(0);
   const [openReports, setOpenReports] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -105,7 +105,7 @@ export default function DashboardPage() {
       fetch('/api/dev/diagnostics',       { cache: 'no-store' }).then(r => r.json() as Promise<DiagnosticsData>).then(p => setDiagnostics(p)).catch(() => {}),
       fetch('/api/dev/mac-status',        { cache: 'no-store' }).then(r => {if(!r.ok)throw Error('Unavailable');return r.json() as Promise<MacStatus>;}).then(p => setMacStatus(p)).catch(() => setMacStatus(null)),
       fetch('/api/dev/r2/summary?fast=1', { cache: 'no-store' }).then(r => r.json() as Promise<R2Summary>).then(p => setR2Summary(p)).catch(() => {}),
-      getPills().then(p => setPills(p)).catch(() => setPills(null)),
+      getDashboardPills().then(p => setPills(p)).catch(() => setPills(null)),
       fetch('/api/dev/pod/printful/orphans', { cache: 'no-store' }).then(r => r.json() as Promise<{ count?: number }>).then(p => setPrintfulOrphans(p?.count ?? 0)).catch(() => {}),
       fetch('/api/dev/reports?status=open', { cache: 'no-store' }).then(r => r.json() as Promise<{ openCount?: number }>).then(p => setOpenReports(p?.openCount ?? 0)).catch(() => {}),
     ];

@@ -124,10 +124,10 @@ function ComposerInner() {
       let active = true;
       setLoadingSources(true);
       setSourcesError(false);
-      import('@/lib/data').then(({ getPills }) => getPills())
+      import('@/lib/data').then(({ getComposerPills }) => getComposerPills())
         .then(allPills => {
           const filtered = allPills
-            .filter(p => (p.status === 'published' || p.status === 'scheduled') && p.image_url)
+            .filter(p => p.image_url)
             .slice(0, 30)
             .map(p => ({ id: p.id, title: p.title, type: p.type, image_url: p.image_url ?? null }));
           if (active) setPills(filtered);

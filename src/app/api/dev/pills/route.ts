@@ -41,6 +41,27 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Servizio non disponibile.' }, { status: 503, headers: listHeaders });
   }
 
+  // The dashboard and Composer do not render full articles or views.
+  // Keep the exact same server authorization and cache policy, but read only
+  // their required projections. Never skip auth for a smaller response.
+  const view = new URL(request.url).searchParams.get('view');
+  if (view === 'dashboard' || view === 'composer') {
+    const result = view === 'dashboard'
+      ? await supabaseServer.from('pills')
+          .select('status,scheduled_at,audit_flags', { count: 'exact' })
+          .in('status', ['draft', 'scheduled'])
+      : await supabaseServer.from('pills')
+          .select('id,title,type,image_url')
+          .in('status', ['published', 'scheduled'])
+          .not('image_url', 'is', null).neq('image_url', '')
+          .order('created_at', { ascending: false }).limit(30);
+    if (result.error || !Array.isArray(result.data) ||
+        (view === 'dashboard' && result.count !== result.data.length)) {
+      return NextResponse.json({ error: 'Elenco pill non disponibile.' }, { status: 503, headers: listHeaders });
+    }
+    return NextResponse.json(result.data, { headers: listHeaders });
+  }
+
   const [pillsRes, viewStats] = await Promise.all([
     supabaseServer
       .from('pills')
