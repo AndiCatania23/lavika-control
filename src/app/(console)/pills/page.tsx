@@ -12,8 +12,8 @@ import type { Pill } from '@/lib/data';
 import { useToast } from '@/lib/toast';
 import {
   Plus, X, Check, Ban, Undo2, Pencil, Trash2, Zap, Sparkles, Upload,
-  AlertTriangle, Rss, ExternalLink, Search, Eye, BookOpen, Clock, BellRing,
-  MousePointerClick, BarChart3, ChevronLeft, Filter, ImagePlus, RefreshCw,
+  AlertTriangle, Rss, ExternalLink, Search, Clock,
+  ChevronLeft, Filter, ImagePlus, RefreshCw,
   Megaphone, Copy,
 } from 'lucide-react';
 
@@ -224,6 +224,74 @@ function CopyPillButton({ title, content }: { title: string; content: string }) 
   );
 }
 
+type PillMetrics = {
+  at: string;
+  uniqueOpens: number | null;
+  sent: number | null;
+  clickers: number | null;
+  completedReads: null;
+};
+
+function PublishedMetrics({ id, publishedAt }: { id: string; publishedAt: string }) {
+  const [data, setData] = useState<PillMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    let active = true;
+    async function read() {
+      try {
+        const res = await controlAuthFetch('/api/dev/pills/metrics?id=' + encodeURIComponent(id), {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw Error();
+        const value = await res.json();
+        if (Date.parse(value.from) !== Date.parse(publishedAt) || !Number.isFinite(Date.parse(value.at))) throw Error();
+        if (active) setData(value);
+      } catch {
+        if (active) setData(null);
+      } finally {
+        window.clearTimeout(timeout);
+        if (active) setLoading(false);
+      }
+    }
+    void read();
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
+  }, [id, publishedAt, attempt]);
+
+  const partial = data?.uniqueOpens == null || data.sent == null;
+  return (
+    <section className="grid gap-2" aria-label="Risultati della Pill" aria-busy={loading}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="typ-label">Dalla pubblicazione</h3>
+        <button type="button" className="btn btn-quiet btn-sm" disabled={loading}
+          onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>
+          <RefreshCw size={14} aria-hidden="true" /> {loading ? 'Aggiorno…' : 'Aggiorna'}
+        </button>
+      </div>
+      <dl className="grid grid-cols-2 gap-2">
+        {[
+          { label: 'Utenti che hanno aperto', value: data?.uniqueOpens },
+          { label: 'Letture complete', value: data?.completedReads },
+          { label: 'Notifiche inviate', value: data?.sent },
+          { label: 'Utenti che hanno toccato la notifica', value: data?.clickers },
+        ].map(m => (
+          <div className="card card-body min-w-0" key={m.label}>
+            <dt className="text-sm text-[color:var(--text-muted)]">{m.label}</dt>
+            <dd className="typ-h2 mt-1 tabular-nums">{loading ? '…' : m.value?.toLocaleString('it-IT') ?? 'N/D'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-sm text-[color:var(--text-muted)]" role="status">
+        {!loading && partial && 'Dati non disponibili o incompleti. Riprova. '}
+        {data && !loading && 'Aggiornato alle ' + new Date(data.at).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome' }) + '. '}
+        Ogni utente conta una sola volta per voce. Aprire la Pill non significa averla letta fino in fondo. N/D indica un dato non misurabile o non disponibile.
+      </p>
+    </section>
+  );
+}
+
 /* ==================================================================
    Pill Detail (side panel on wide, bottom sheet on mobile)
    ================================================================== */
@@ -249,8 +317,6 @@ function PillDetail({
     return () => window.clearInterval(timer);
   }, []);
   const future = instant && Date.parse(instant) > now;
-  const ctr = pill.impressions > 0 ? ((pill.views / pill.impressions) * 100).toFixed(1) : '-';
-  const avgReadTime = pill.total_reads > 0 ? Math.round(pill.total_read_time_ms / pill.total_reads / 1000) : 0;
 
   return (
     <div className="vstack" style={{ gap: 'var(--s5)' }}>
@@ -300,28 +366,9 @@ function PillDetail({
 
       <EditorialCarousel key={pill.id} pillId={pill.id} />
 
-      {/* Metrics grid */}
-      <div className="grid grid-cols-3 gap-2">
-        {[
-          { icon: Eye, label: 'Impressions', value: pill.impressions.toLocaleString('it-IT') },
-          { icon: BookOpen, label: 'Views', value: pill.views.toLocaleString('it-IT') },
-          { icon: MousePointerClick, label: 'Clicks', value: pill.clicks.toLocaleString('it-IT') },
-          { icon: BellRing, label: 'Da push', value: pill.opened_from_push.toLocaleString('it-IT') },
-          { icon: BarChart3, label: 'CTR', value: ctr === '-' ? '-' : `${ctr}%` },
-          { icon: Clock, label: 'Avg read', value: avgReadTime > 0 ? `${avgReadTime}s` : '-' },
-        ].map(m => {
-          const Ic = m.icon;
-          return (
-            <div key={m.label} className="card card-body">
-              <div className="flex items-center gap-1.5 mb-1">
-                <Ic className="w-[14px] h-[14px] text-[color:var(--text-muted)]" strokeWidth={1.75} />
-                <span className="typ-micro truncate">{m.label}</span>
-              </div>
-              <div className="typ-label" style={{ fontSize: 16, fontWeight: 600 }}>{m.value}</div>
-            </div>
-          );
-        })}
-      </div>
+      {pill.status === 'published' && pill.is_published && pill.published_at && (
+        <PublishedMetrics key={pill.id + pill.published_at} id={pill.id} publishedAt={pill.published_at} />
+      )}
 
       {/* Timestamps */}
       <div className="grid grid-cols-2 gap-2">
