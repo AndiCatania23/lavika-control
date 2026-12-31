@@ -48,20 +48,21 @@ export async function uploadSlides(s3, id, lease, files) {
 }
 
 // Private staging adapter: never creates a public URL. Needs reviewed dedicated private bucket.
-export async function uploadPrivateSlides(db, id, lease, files, storage=db.storage.from('social-draft-assets')) {
+export async function uploadPrivateSlides(db, id, lease, files, storage=db.storage.from('social-draft-assets'),kind='carousel') {
+  const height=kind==='story'?1920:1350;
   const {createHash}=await import('node:crypto');
   const hash=b=>createHash('sha256').update(b).digest('hex');
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-  if(!uuid.test(id)||!uuid.test(lease)||files.length<2||files.length>8)throw Error('Manifest non valido');
+  if(!uuid.test(id)||!uuid.test(lease)||(kind==='story'?files.length!==1:kind!=='carousel'||files.length<2||files.length>8))throw Error('Manifest non valido');
   const cards=[],prepared=[];let total=0;
   // Validate ALL card bytes/dimensions and budget BEFORE first storage write.
   for(const [i,png] of files.entries()){
     if(!Buffer.isBuffer(png)||png.length>20_000_000)throw Error('Input non conforme');
-    const card={index:i+1,width:1080,height:1350};
+    const card={index:i+1,width:1080,height};
     for(const format of ['webp','jpeg']){
       const Body=await encode(png,format),m=await sharp(Body).metadata();
       total+=Body.length;
-      if(Body.length>8000000||m.width!==1080||m.height!==1350||m.format!==format||total>32_000_000)throw Error('File o budget non conforme');
+      if(Body.length>8000000||m.width!==1080||m.height!==height||m.format!==format||total>32_000_000)throw Error('File o budget non conforme');
       const digest=hash(Body);const key=`${id}/${lease}/${i+1}-${digest}.${format==='jpeg'?'jpg':'webp'}`;
       card[format]={key,sha:digest,length:Body.length,mime:'image/'+format};prepared.push({key,Body,digest,format});
     }

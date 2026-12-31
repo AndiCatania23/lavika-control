@@ -6,13 +6,13 @@ export const sha256=(b:Uint8Array)=>createHash('sha256').update(b).digest('hex')
 export const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
 const digest=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
 export type AssetRef={key:string;sha:string;length:number;mime:'image/jpeg'|'image/webp'};
-export type Card={index:number;width:1080;height:1350;jpeg:AssetRef;webp:AssetRef};
-export type Manifest={version:1;sourceId:string;lease:string;cards:Card[]};
+export type Card={index:number;width:1080;height:1350|1920;jpeg:AssetRef;webp:AssetRef};
+export type Manifest={version:1;kind?:'story'|'carousel';sourceId:string;lease:string;cards:Card[]};
 export type PrivateClaim={draftId:string;variantId:string;digest:string;caption:string;platform:'instagram'|'facebook';manifest:Manifest};
 export function validManifest(v:unknown):v is Manifest{
  if(!v||typeof v!=='object')return false;const m=v as Manifest;
- if(m.version!==1||!uuid(m.sourceId)||!uuid(m.lease)||!Array.isArray(m.cards)||m.cards.length<2||m.cards.length>8)return false;
- return m.cards.reduce((sum,c)=>sum+(c?.jpeg?.length??0)+(c?.webp?.length??0),0)<=32_000_000 && m.cards.every((c,i)=>c&&c.index===i+1&&c.width===1080&&c.height===1350&&(['jpeg','webp'] as const).every(f=>{
+ if(m.version!==1||!uuid(m.sourceId)||!uuid(m.lease)||!Array.isArray(m.cards)||(m.kind==='story'?m.cards.length!==1:(m.kind!==undefined&&m.kind!=='carousel')||m.cards.length<2||m.cards.length>8))return false;
+ return m.cards.reduce((sum,c)=>sum+(c?.jpeg?.length??0)+(c?.webp?.length??0),0)<=32_000_000 && m.cards.every((c,i)=>c&&c.index===i+1&&c.width===1080&&c.height===(m.kind==='story'?1920:1350)&&(['jpeg','webp'] as const).every(f=>{
   const a=c[f];const ext=f==='jpeg'?'jpg':'webp';return a&&digest(a.sha)&&a.mime===`image/${f}`&&Number.isSafeInteger(a.length)&&a.length>0&&a.length<=8_000_000&&a.key===`${m.sourceId}/${m.lease}/${i+1}-${a.sha}.${ext}`;
  }));
 }
@@ -27,7 +27,7 @@ export async function previewBytes(m:unknown,index:number,read:StorageReader){
 export type PromotionDeps={read:StorageReader;promote:(key:string,bytes:Uint8Array,sha:string)=>Promise<string>;recordPromoted:(urls:string[])=>Promise<void>;publish:(platform:PrivateClaim['platform'],urls:string[],caption:string)=>Promise<{id:string;permalink?:string}>};
 /** Must only receive claim from atomic reviewed DB transaction. No provider retry. */
 export async function executePrivateClaim(claim:PrivateClaim,deps:PromotionDeps){
- if(!uuid(claim.draftId)||!uuid(claim.variantId)||!digest(claim.digest)||!validManifest(claim.manifest)||!['instagram','facebook'].includes(claim.platform))throw Error('invalid claim');
+ if(claim.manifest?.kind!==undefined||!uuid(claim.draftId)||!uuid(claim.variantId)||!digest(claim.digest)||!validManifest(claim.manifest)||!['instagram','facebook'].includes(claim.platform))throw Error('invalid claim');
  // Pre-validate every JPEG before first public write (incl. hash check); bounded deck size.
  const bytes=[] as Uint8Array[];
  for(const c of claim.manifest.cards){const b=await deps.read(c.jpeg);if(!verifyBytes(c.jpeg,b))throw Error('asset mismatch');bytes.push(b)}
@@ -38,3 +38,10 @@ export async function executePrivateClaim(claim:PrivateClaim,deps:PromotionDeps)
  return deps.publish(claim.platform,urls,claim.caption);
 }
 export function privateRefs(m:unknown){return validManifest(m)?m.cards.flatMap(c=>[c.jpeg.key,c.webp.key]):[];}
+
+export function reviewCurrent(variants:{asset_meta?:{atlasReview?:boolean;sourceRevision?:string}|null}[],source:unknown){
+ const p=source as Record<string,unknown>|null;
+ if(!p||!['published','scheduled','draft'].includes(String(p.status)))return false;
+ const revision=sha256(Buffer.from(JSON.stringify(['title','content','image_url','source_attribution'].map(k=>p[k]??null))));
+ return variants.length===2 && variants.every(v=>v.asset_meta?.atlasReview===true && v.asset_meta.sourceRevision===revision);
+}

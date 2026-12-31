@@ -1,4 +1,4 @@
-import {isPrivateRecipe} from '@/lib/social/private-editorial/core';
+import {isPrivateRecipe,reviewCurrent} from '@/lib/social/private-editorial/core';
 import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
 import {requireControlAdmin} from '@/lib/meta/control-admin';
 import { editorialGuard } from '@/lib/social/editorialGuard';
@@ -83,7 +83,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (draft.source_type === 'pill' && draft.source_id) {
     const { data: pill } = await supabaseServer
       .from('pills')
-      .select('id, title, content, type, pill_category, image_url')
+      .select('id, title, content, type, pill_category, image_url, source_attribution, status')
       .eq('id', draft.source_id)
       .maybeSingle();
     source = pill;
@@ -96,6 +96,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     source = ep;
   }
 
+  const atlasReview=(variants??[]).some(v=>v.asset_meta?.atlasReview===true);
+  const sourceChanged=atlasReview&&!reviewCurrent(variants??[],source);
   let privateReviewDigest:string|null=null;
   if ((variants??[]).some(isPrivateRecipe)) {
     if (!PRIVATE_MODE()) return NextResponse.json({ error:'Staging privato non disponibile' },{status:503,headers:{'Cache-Control':'private, no-store'}});
@@ -103,7 +105,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     catch {return NextResponse.json({error:'Staging privato non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});}
   }
   return NextResponse.json({
-    draft,privateReviewDigest,privatePublishEnabled:PRIVATE_PUBLISH(),
+    draft,atlasReview,sourceChanged,privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
       latestJob: jobByVariant.get(v.id) ?? null,
@@ -126,7 +128,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   }
 
   const [{ data: draft, error: draftError }, { data: variants, error: variantsError }] = await Promise.all([
-    supabaseServer.from('social_drafts').select('id, status, requires_approval, approved_at').eq('id', id).single(),
+    supabaseServer.from('social_drafts').select('id, source_id, status, requires_approval, approved_at').eq('id', id).single(),
     supabaseServer.from('social_variants').select('status, asset_url, asset_urls, asset_meta').eq('draft_id', id),
   ]);
   if (draftError || !draft) return NextResponse.json({ error: `Draft non trovato: ${id}` }, { status: 404 });
@@ -138,6 +140,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const auth=await requireControlAdmin(req);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status});
     if(!PRIVATE_MODE())return NextResponse.json({error:'Staging privato non disponibile'},{status:503});
     if(body.action==='approve'){
+      if(variants?.some(v=>v.asset_meta?.atlasReview===true)){
+        const current=await supabaseServer.from('pills').select('title,content,image_url,source_attribution,status').eq('id',draft.source_id).maybeSingle();
+        if(current.error||!reviewCurrent(variants,current.data))return NextResponse.json({error:'Pill modificata o ritirata. Verifica la nuova versione.'},{status:409});
+      }
       if(body.rightsConfirmed!==true||typeof body.privateReviewDigest!=='string')return NextResponse.json({error:'Confermare diritti e revisione esatta'},{status:409});
       try{const approved=await privateRpc('private_editorial_approve',{p_draft:id,p_digest:body.privateReviewDigest,p_admin:auth.id,p_rights:true});return approved===true?NextResponse.json({ok:true}):NextResponse.json({error:'Revisione non più valida; ricarica e verifica'},{status:409});}catch{return NextResponse.json({error:'Approvazione privata non disponibile'},{status:503});}
     }

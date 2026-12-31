@@ -65,6 +65,8 @@ interface DraftResponse {
   };
   variants: Variant[];
   source: Source | null;
+  atlasReview?: boolean;
+  sourceChanged?: boolean;
   privateReviewDigest?: string|null;
   privatePublishEnabled?: boolean;
 }
@@ -224,6 +226,12 @@ export default function DraftPreviewPage() {
         </p>
       </div>
 
+      {data.atlasReview && <div className="card card-body" role={data.sourceChanged?'alert':'status'}>
+        <strong>{data.sourceChanged ? 'Pill modificata o non disponibile' : 'Bozza privata · ATLAS'}</strong>
+        <p className="typ-caption mt-1">{data.sourceChanged
+          ? 'Controlla la fonte prima di procedere. Questa versione non può essere approvata.'
+          : 'Puoi rivedere le immagini, modificare i testi e approvare il materiale. Nessun invio ai social.'}</p>
+      </div>}
       {editorial && <section className="card card-body vstack-tight">
         <h3>Controllo editoriale</h3>
         <p>{editorial.angle}</p>
@@ -299,7 +307,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
   const [slideIdx, setSlideIdx] = useState(0);
   const privateDeck=variant.asset_meta?.recipe==='editorial_private_v1';
   const privateCount=privateDeck?Math.max(0,Math.min(8,variant.asset_meta?.slides_count??0)):0;
-  const slides = privateDeck?Array.from({length:privateCount},(_,i)=>String(i+1)):variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
+  const slides = privateDeck?(privateCount>1?Array.from({length:privateCount},(_,i)=>String(i+1)):null):variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
   const webPreview = privateDeck?undefined:variant.asset_meta?.editorial?.previews?.[slideIdx];
   const displayedAssetUrl = privateDeck?null:slides ? slides[slideIdx] : variant.asset_url;
 
@@ -355,7 +363,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
 
   const isImage = variant.asset_type === 'image';
   const isVideo = variant.asset_type === 'video';
-  const hasAsset = (privateDeck&&privateCount>=2)||Boolean(variant.asset_url) || Boolean(variant.asset_urls?.length);
+  const hasAsset = (privateDeck&&privateCount>=1)||Boolean(variant.asset_url) || Boolean(variant.asset_urls?.length);
   const assetCanPublish = hasAsset && (variant.status === 'asset_ready' || variant.status === 'scheduled' || (!privateDeck&&variant.status === 'failed'));
   const canPublish = assetCanPublish && draftApproved && (!privateDeck||privatePublishEnabled);
   const isPublished = variant.status === 'published';
@@ -497,7 +505,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
         {variant.asset_meta?.width && (
           <div className="typ-micro" style={{ color: 'var(--text-muted)' }}>
             {variant.asset_meta.width}×{variant.asset_meta.height}
-            {variant.asset_meta.recipe && <> · {variant.asset_meta.recipe}</>}
+            {privateDeck ? <> · Anteprima privata</> : variant.asset_meta.recipe && <> · {variant.asset_meta.recipe}</>}
           </div>
         )}
 
@@ -553,7 +561,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
             </button>
           )}
           {privateDeck && draftApproved && !privatePublishEnabled && <span className="typ-caption">Pubblicazione privata in pausa · anteprima protetta</span>}
-          {assetCanPublish && !draftApproved && (
+          {assetCanPublish && !draftApproved && !privateDeck && (
             <span className="typ-caption" style={{ color: 'var(--text-muted)' }}>Approva il pacchetto per pubblicare</span>
           )}
           {isPublished && variant.external_post_url && (

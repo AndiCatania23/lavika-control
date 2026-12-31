@@ -73,6 +73,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   if (vErr || !variant) return NextResponse.json({ error: `Variant non trovata: ${id}` }, { status: 404 });
 
+  if(variant.asset_meta?.atlasReview===true)return NextResponse.json({error:'Bozza ATLAS riservata alla revisione.'},{status:409});
   if(isPrivateRecipe(variant)){
     const auth=await requireControlAdmin(req);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status});
     const body=await req.json().catch(()=>null) as {confirmed?:boolean}|null;
