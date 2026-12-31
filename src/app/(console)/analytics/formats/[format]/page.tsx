@@ -1,5 +1,7 @@
 'use client';
 
+import { controlAuthFetch } from '@/lib/control-auth-fetch';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -259,7 +261,8 @@ export default function AnalyticsFormatDetailPage() {
 
   // Metrics
   const [metrics, setMetrics] = useState<FormatMetricsData>(emptyMetrics);
-  const [metricsLoading, setMetricsLoading] = useState(false);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState(false);
 
   // Episodes
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([]);
@@ -324,6 +327,7 @@ export default function AnalyticsFormatDetailPage() {
   useEffect(() => {
     if (!data) return;
 
+    let active = true;
     const loadMetrics = async () => {
       setMetricsLoading(true);
       const fId = data.format;
@@ -331,28 +335,32 @@ export default function AnalyticsFormatDetailPage() {
       try {
         const [totalFormatRes, totalEpisodeRes, totalSeasonRes, userEpisodeRes, userSeasonRes, userFormatRes] =
           await Promise.all([
-            fetch(`/api/metrics/views/total-per-format?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
-            fetch(`/api/metrics/views/total-per-episode?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
-            fetch(`/api/metrics/views/total-per-season?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
-            fetch(`/api/metrics/views/user-per-episode?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
-            fetch(`/api/metrics/views/user-per-season?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
-            fetch(`/api/metrics/views/user-per-format?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/total-per-format?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/total-per-episode?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/total-per-season?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/user-per-episode?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/user-per-season?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
+            controlAuthFetch(`/api/metrics/views/user-per-format?format_id=${encodeURIComponent(fId)}`, { cache: 'no-store' }),
           ]);
 
-        setMetrics({
-          totalPerFormat: totalFormatRes.ok ? ((await totalFormatRes.json()) as TotalPerFormatPayload) : null,
-          totalPerEpisode: totalEpisodeRes.ok ? ((await totalEpisodeRes.json()) as TotalPerEpisodeRow[]) : [],
-          totalPerSeason: totalSeasonRes.ok ? ((await totalSeasonRes.json()) as TotalPerSeasonRow[]) : [],
-          userPerEpisode: userEpisodeRes.ok ? ((await userEpisodeRes.json()) as UserPerEpisodeRow[]) : [],
-          userPerSeason: userSeasonRes.ok ? ((await userSeasonRes.json()) as UserPerSeasonRow[]) : [],
-          userPerFormat: userFormatRes.ok ? ((await userFormatRes.json()) as UserPerFormatRow[]) : [],
-        });
+        const responses = [totalFormatRes, totalEpisodeRes, totalSeasonRes, userEpisodeRes, userSeasonRes, userFormatRes];
+        if (responses.some(response => !response.ok)) throw new Error('Statistiche non disponibili');
+        const [totalPerFormat, totalPerEpisode, totalPerSeason, userPerEpisode, userPerSeason, userPerFormat] =
+          await Promise.all(responses.map(response => response.json()));
+        if (!active) return;
+        setMetrics({ totalPerFormat, totalPerEpisode, totalPerSeason, userPerEpisode, userPerSeason, userPerFormat });
+        setMetricsError(false);
+      } catch {
+        if (!active) return;
+        setMetrics(emptyMetrics);
+        setMetricsError(true);
       } finally {
-        setMetricsLoading(false);
+        if (active) setMetricsLoading(false);
       }
     };
 
     loadMetrics();
+    return () => { active = false; };
   }, [data]);
 
   // ── Build season accordion data ──────────────────────────────────────────
@@ -612,10 +620,14 @@ export default function AnalyticsFormatDetailPage() {
       </div>
 
       {/* ── KPI Views ──────────────────────────────────────────────── */}
+      {metricsLoading ? <p role="status">Caricamento statistiche video…</p> : metricsError ? (
+        <p role="alert">Statistiche non disponibili. Verifica l’accesso a Control e riprova.</p>
+      ) : (
+      <>
       <div className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-foreground">KPI Views Format</h3>
-          <span className="text-xs text-muted-foreground">{metricsLoading ? 'aggiornamento...' : 'live'}</span>
+          <span className="text-xs text-muted-foreground">live</span>
         </div>
         <div className="grid grid-cols-2 xl:grid-cols-3 gap-3 items-stretch">
           <KpiViewCard title="Views Totali" value={metricDerived.totalViews.toLocaleString('it-IT')} hint="volume format" icon={<Eye className="w-3.5 h-3.5" />} iconClassName="text-sky-500" />
@@ -632,7 +644,7 @@ export default function AnalyticsFormatDetailPage() {
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-foreground">Top Episodi</h3>
-            <span className="text-xs text-muted-foreground">{metricsLoading ? '...' : metrics.totalPerEpisode.length}</span>
+            <span className="text-xs text-muted-foreground">{metrics.totalPerEpisode.length}</span>
           </div>
           <div className="overflow-auto rounded-md border border-border">
             <table className="w-full text-xs md:text-sm">
@@ -762,6 +774,8 @@ export default function AnalyticsFormatDetailPage() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* ── Elenco Puntate (Accordion by year) ─────────────────────── */}
       <div className="rounded-lg border border-border bg-card overflow-hidden">

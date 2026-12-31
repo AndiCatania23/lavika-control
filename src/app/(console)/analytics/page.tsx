@@ -1,5 +1,7 @@
 'use client';
 
+import { controlAuthFetch } from '@/lib/control-auth-fetch';
+
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Image from 'next/image';
@@ -277,6 +279,7 @@ export default function AnalyticsPage() {
   const [comparisonSnapshotDate, setComparisonSnapshotDate] = useState<string | null>(null);
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [trafficLoading, setTrafficLoading] = useState(false);
+  const [trafficError, setTrafficError] = useState(false);
   const [topViewedPages, setTopViewedPages] = useState<TopViewedPage[]>([]);
   const [topEpisodesGlobal, setTopEpisodesGlobal] = useState<EpisodeTotalRow[]>([]);
 
@@ -361,15 +364,14 @@ export default function AnalyticsPage() {
       // top-pages disabilitato: scansiona tutte le content_events (9k+ righe) e rallenta l'app
       setTopViewedPages([]);
 
-      const episodesResponse = await fetch('/api/metrics/views/total-per-episode', { cache: 'no-store' });
-
-      if (episodesResponse.ok) {
-        const episodesPayload = await episodesResponse.json() as EpisodeTotalRow[];
-        setTopEpisodesGlobal(Array.isArray(episodesPayload) ? episodesPayload : []);
-      } else {
-        setTopEpisodesGlobal([]);
-      }
+      const episodesResponse = await controlAuthFetch('/api/metrics/views/total-per-episode');
+      if (!episodesResponse.ok) throw new Error('Conteggi non disponibili');
+      const episodesPayload = await episodesResponse.json() as EpisodeTotalRow[];
+      if (!Array.isArray(episodesPayload)) throw new Error('Risposta non valida');
+      setTopEpisodesGlobal(episodesPayload);
+      setTrafficError(false);
     } catch {
+      setTrafficError(true);
       setTopViewedPages([]);
       setTopEpisodesGlobal([]);
     } finally {
@@ -535,15 +537,15 @@ export default function AnalyticsPage() {
         },
         {
           label: 'Contenuti Unici',
-          value: topEpisodesGlobal.length.toLocaleString('it-IT'),
+          value: trafficError ? 'N/D' : topEpisodesGlobal.length.toLocaleString('it-IT'),
           hint: trafficLoading ? 'Aggiornamento in corso...' : 'Episodi con almeno una view',
           icon: <Film className="w-4 h-4" />,
           iconClassName: 'text-amber-500',
         },
         {
           label: 'Top Contenuto Utenti',
-          value: topEpisodeUniqueUsers.toLocaleString('it-IT'),
-          hint: trafficLoading ? 'Aggiornamento in corso...' : `${topEpisodeViews.toLocaleString('it-IT')} views | ${topEpisodeShare.toFixed(1)}%`,
+          value: trafficError ? 'N/D' : topEpisodeUniqueUsers.toLocaleString('it-IT'),
+          hint: trafficError ? 'Statistiche non disponibili' : trafficLoading ? 'Aggiornamento in corso...' : `${topEpisodeViews.toLocaleString('it-IT')} views | ${topEpisodeShare.toFixed(1)}%`,
           icon: <Film className="w-4 h-4" />,
           iconClassName: 'text-amber-500',
         },
@@ -831,7 +833,7 @@ export default function AnalyticsPage() {
                     )}
                     {!trafficLoading && topEpisodesGlobal.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="p-3 text-center text-muted-foreground">Nessun contenuto disponibile.</td>
+                        <td colSpan={5} className="p-3 text-center text-muted-foreground">{trafficError ? 'Statistiche non disponibili. Verifica l’accesso a Control e riprova.' : 'Nessun contenuto disponibile.'}</td>
                       </tr>
                     )}
                   </tbody>
