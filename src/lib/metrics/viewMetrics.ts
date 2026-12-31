@@ -99,6 +99,13 @@ export async function loadViewStartEvents(formatId?: string, sinceDays = 30): Pr
   return allRows;
 }
 
+// Same numerical episode can identify several interviews. Keep the legacy UUID for consumers.
+function contentKey(row: ViewEventRow): string {
+  const id = pickText(row.metadata?.content_id);
+  return id ? JSON.stringify(['content', pickText(row.metadata?.format_key, row.format_id), id])
+    : JSON.stringify(['episode', row.episode_id]);
+}
+
 export function buildEpisodeNameMap(rows: ViewEventRow[]): Map<string, string> {
   const map = new Map<string, string>();
 
@@ -114,11 +121,59 @@ export function buildEpisodeNameMap(rows: ViewEventRow[]): Map<string, string> {
     ];
 
     const firstText = candidates.find(value => typeof value === 'string' && value.trim().length > 0);
-    map.set(row.episode_id, typeof firstText === 'string' ? firstText : `Episodio ${shortId(row.episode_id)}`);
+    if (!map.has(contentKey(row))) map.set(contentKey(row), typeof firstText === 'string' ? firstText : `Episodio ${shortId(row.episode_id)}`);
   }
 
   return map;
 }
+
+
+// Only look up ambiguous titles, never on the other analytics routes.
+// Counts are event-based even if the public catalogue no longer has the video.
+export async function resolveEpisodeNames(rows: ViewEventRow[]) {
+  const names = buildEpisodeNameMap(rows);
+  const byName = new Map<string, Set<string>>();
+  const ids = new Map<string, string>();
+  for (const row of rows) {
+    const id = pickText(row.metadata?.content_id);
+    if (!row.episode_id || !id) continue;
+    const key = contentKey(row);
+    if (ids.has(key)) continue;
+    ids.set(key, id);
+    const name = names.get(key)!;
+    const keys = byName.get(name) ?? new Set<string>();
+    keys.add(key);
+    byName.set(name, keys);
+  }
+  const duplicates = [...byName.values()].filter(keys => keys.size > 1);
+  if (!duplicates.length) return names;
+  const titles = new Map<string, string>();
+  const lookup = [...new Set(duplicates.flatMap(keys => [...keys].map(key => ids.get(key)!)))]
+    .filter(id => /^[A-Za-z0-9._-]{1,200}$/.test(id));
+  if (supabaseServer) {
+    for (let i = 0; i < lookup.length; i += 25) {
+      const { data, error } = await supabaseServer.from('content_episodes')
+        .select('id,format_id,title').eq('is_active', true).lte('published_at', new Date().toISOString())
+        .in('id', lookup.slice(i, i + 25));
+      if (error || !data) break;
+      for (const item of data) {
+        const title = pickText(item.title);
+        if (title) titles.set(JSON.stringify(['content', item.format_id, item.id]), title);
+      }
+    }
+  }
+  for (const keys of duplicates) {
+    const values = [...keys].map(key => titles.get(key) ?? names.get(key)!);
+    let pos = 0;
+    for (const key of keys) {
+      const title = values[pos++];
+      names.set(key, values.indexOf(title) === values.lastIndexOf(title)
+        ? title : title + ' · ' + ids.get(key));
+    }
+  }
+  return names;
+}
+
 
 export function buildSeasonNameMap(rows: ViewEventRow[]): Map<string, string> {
   const map = new Map<string, string>();
@@ -173,17 +228,20 @@ export function groupTotalPerEpisode(rows: ViewEventRow[], episodeNameMap?: Map<
   const map = new Map<string, number>();
   const uniqueUsersByEpisode = new Map<string, Set<string>>();
   const formatNameByEpisode = new Map<string, string>();
+  const legacy = new Map<string, string>();
   for (const row of rows) {
     if (!row.episode_id) continue;
-    map.set(row.episode_id, (map.get(row.episode_id) ?? 0) + 1);
+    const key = contentKey(row);
+    if (!legacy.has(key)) legacy.set(key, row.episode_id);
+    map.set(key, (map.get(key) ?? 0) + 1);
 
     if (row.user_id) {
-      const existing = uniqueUsersByEpisode.get(row.episode_id) ?? new Set<string>();
+      const existing = uniqueUsersByEpisode.get(key) ?? new Set<string>();
       existing.add(row.user_id);
-      uniqueUsersByEpisode.set(row.episode_id, existing);
+      uniqueUsersByEpisode.set(key, existing);
     }
 
-    if (!formatNameByEpisode.has(row.episode_id)) {
+    if (!formatNameByEpisode.has(key)) {
       const metadata = row.metadata ?? {};
       const formatName = pickText(
         metadata.format_title,
@@ -192,18 +250,19 @@ export function groupTotalPerEpisode(rows: ViewEventRow[], episodeNameMap?: Map<
         row.format_id,
       );
       if (formatName) {
-        formatNameByEpisode.set(row.episode_id, formatName);
+        formatNameByEpisode.set(key, formatName);
       }
     }
   }
 
   return Array.from(map.entries())
-    .map(([episode_id, total_views]) => ({
-      episode_id,
-      episode_name: episodeNameMap?.get(episode_id) ?? `Episodio ${shortId(episode_id)}`,
-      format_name: formatNameByEpisode.get(episode_id) ?? 'Format n/d',
+    .map(([key, total_views]) => ({
+      episode_id: legacy.get(key)!,
+      content_key: key,
+      episode_name: episodeNameMap?.get(key) ?? `Episodio ${shortId(legacy.get(key)!)}`,
+      format_name: formatNameByEpisode.get(key) ?? 'Format n/d',
       total_views,
-      unique_users: uniqueUsersByEpisode.get(episode_id)?.size ?? 0,
+      unique_users: uniqueUsersByEpisode.get(key)?.size ?? 0,
     }))
     .sort((a, b) => b.total_views - a.total_views);
 }
@@ -226,20 +285,24 @@ export function groupTotalPerSeason(rows: ViewEventRow[], seasonNameMap?: Map<st
 
 export function groupUserPerEpisode(rows: ViewEventRow[], episodeNameMap?: Map<string, string>, userNameMap?: Map<string, string>) {
   const map = new Map<string, number>();
+  const legacy = new Map<string, string>();
   for (const row of rows) {
     if (!row.user_id || !row.episode_id) continue;
-    const key = `${row.user_id}::${row.episode_id}`;
+    const key = JSON.stringify([row.user_id, contentKey(row)]);
+    if (!legacy.has(key)) legacy.set(key, row.episode_id);
     map.set(key, (map.get(key) ?? 0) + 1);
   }
 
   return Array.from(map.entries())
     .map(([key, user_views]) => {
-      const [user_id, episode_id] = key.split('::');
+      const [user_id, content_key] = JSON.parse(key) as [string, string];
+      const episode_id = legacy.get(key)!;
       return {
         user_id,
         user_name: userNameMap?.get(user_id) ?? `Utente ${shortId(user_id)}`,
         episode_id,
-        episode_name: episodeNameMap?.get(episode_id) ?? `Episodio ${shortId(episode_id)}`,
+        content_key,
+        episode_name: episodeNameMap?.get(content_key) ?? `Episodio ${shortId(episode_id)}`,
         user_views,
       };
     })

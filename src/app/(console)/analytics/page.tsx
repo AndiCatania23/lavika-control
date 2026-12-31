@@ -73,6 +73,7 @@ interface TopViewedPage {
 
 interface EpisodeTotalRow {
   episode_id: string;
+  content_key?: string;
   episode_name: string;
   format_name: string;
   total_views: number;
@@ -811,10 +812,10 @@ export default function AnalyticsPage() {
                     {topEpisodesGlobal.slice(0, 10).map((row, index) => {
                       const share = totalEpisodeViews > 0 ? (row.total_views / totalEpisodeViews) * 100 : 0;
                       return (
-                        <tr key={row.episode_id} className="border-t border-border">
+                        <tr key={row.content_key ?? row.episode_id} className="border-t border-border">
                           <td className="p-1.5 md:p-2 text-muted-foreground tabular-nums align-middle">{index + 1}</td>
                           <td className="p-1.5 md:p-2 max-w-0">
-                            <div className="text-foreground font-medium truncate leading-5">{row.episode_name}</div>
+                            <div className="text-foreground font-medium break-words leading-5">{row.episode_name}</div>
                             <div className="text-[11px] text-muted-foreground truncate mt-0.5 leading-4">{row.format_name}</div>
                           </td>
                           <td className="p-0.5 md:p-1 text-center text-foreground tabular-nums whitespace-nowrap align-middle text-[11px] md:text-sm">{row.total_views.toLocaleString('it-IT')}</td>

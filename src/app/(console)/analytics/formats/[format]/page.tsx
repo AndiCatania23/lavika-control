@@ -50,6 +50,7 @@ interface FormatDetail {
 
 interface TotalPerEpisodeRow {
   episode_id: string;
+  content_key?: string;
   episode_name: string;
   total_views: number;
 }
@@ -64,6 +65,7 @@ interface UserPerEpisodeRow {
   user_id: string;
   user_name: string;
   episode_id: string;
+  content_key?: string;
   episode_name: string;
   user_views: number;
 }
@@ -646,9 +648,9 @@ export default function AnalyticsFormatDetailPage() {
                 {metrics.totalPerEpisode.slice(0, 8).map((row, index) => {
                   const share = metricDerived.totalViews > 0 ? (row.total_views / metricDerived.totalViews) * 100 : 0;
                   return (
-                    <tr key={`${row.episode_id}-${index}`} className="border-t border-border">
+                    <tr key={row.content_key ?? `${row.episode_id}-${index}`} className="border-t border-border">
                       <td className="p-2 text-muted-foreground">{index + 1}</td>
-                      <td className="p-2 text-foreground truncate max-w-[240px]">{row.episode_name}</td>
+                      <td className="p-2 text-foreground whitespace-normal break-words max-w-[240px]">{row.episode_name}</td>
                       <td className="p-2 text-right text-foreground">{row.total_views.toLocaleString('it-IT')}</td>
                       <td className="p-2 text-right text-muted-foreground">{share.toFixed(1)}%</td>
                     </tr>
