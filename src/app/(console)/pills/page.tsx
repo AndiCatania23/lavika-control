@@ -768,6 +768,7 @@ function PillsPageInner() {
   const reviewMode = target.mode !== 'list';
   const reviewId = target.mode === 'review' ? target.id : null;
   const [reviewError, setReviewError] = useState('');
+  const [listError, setListError] = useState('');
   const loadVersion = useRef(0);
   const [pills, setPills] = useState<Pill[]>([]);
   const [loading, setLoading] = useState(true);
@@ -801,6 +802,7 @@ function PillsPageInner() {
     const version = ++loadVersion.current;
     setLoading(true);
     setReviewError('');
+    setListError('');
     if (reviewMode) {
       // Never use the legacy list endpoint or select another pill to fulfil a review link.
       setPills([]);
@@ -831,10 +833,18 @@ function PillsPageInner() {
         if (version === loadVersion.current) setLoading(false);
       }
     } else {
-      const data = await getPills();
-      if (version !== loadVersion.current) return;
-      setPills(data);
-      setLoading(false);
+      try {
+        const data = await getPills();
+        if (version !== loadVersion.current) return;
+        setPills(data);
+      } catch {
+        if (version !== loadVersion.current) return;
+        setPills([]);
+        setSelectedPill(null);
+        setListError('Elenco pill non disponibile. Riprova.');
+      } finally {
+        if (version === loadVersion.current) setLoading(false);
+      }
     }
   }, [reviewMode, reviewId]);
 
@@ -847,14 +857,25 @@ function PillsPageInner() {
   }, [load, reviewMode]);
 
   useEffect(() => {
-    if (reviewMode || !pills.some(p => p.status === 'scheduled')) return;
+    if (reviewMode || view !== 'list' || !pills.some(p => p.status === 'scheduled')) return;
+    let active = true;
     const timer = window.setInterval(async () => {
       if (document.hidden || !pills.some(p => p.status === 'scheduled' && Date.parse(p.scheduled_at || '') <= Date.now())) return;
-      const refreshed = await getPills();
-      if (refreshed.length) setPills(refreshed);
+      const version = loadVersion.current;
+      try {
+        const refreshed = await getPills();
+        if (!active || version !== loadVersion.current) return;
+        setPills(refreshed);
+        setListError('');
+      } catch {
+        if (!active || version !== loadVersion.current) return;
+        setPills([]);
+        setSelectedPill(null);
+        setListError('Elenco pill non disponibile. Riprova.');
+      }
     }, 5000);
-    return () => window.clearInterval(timer);
-  }, [pills, reviewMode]);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pills, reviewMode, view]);
 
   const filtered = useMemo(() => pills.filter(p => {
     if (filterStatus && p.status !== filterStatus) return false;
@@ -1151,6 +1172,8 @@ function PillsPageInner() {
           <div className="vstack-tight">
             {loading ? (
               <div className="typ-caption text-center py-6">Carico…</div>
+            ) : listError ? (
+              <div role="alert" className="card card-body"><p>{listError}</p><button className="btn btn-ghost btn-sm" onClick={() => void load()}>Riprova</button></div>
             ) : filtered.length === 0 ? (
               <div className="card card-body text-center">
                 <div className="typ-label">Nessuna pill</div>

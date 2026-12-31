@@ -212,8 +212,11 @@ export interface Pill {
 }
 
 export async function getPills(): Promise<Pill[]> {
-  const response = await fetch('/api/dev/pills', { cache: 'no-store' });
-  return safeJson(response, [] as Pill[]);
+  const response = await controlAuthFetch('/api/dev/pills');
+  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'Sessione non autorizzata. Accedi nuovamente a Control.' : 'Elenco pill non disponibile. Riprova.');
+  const data = await response.json();
+  if (!Array.isArray(data)) throw new Error('Elenco pill non disponibile. Riprova.');
+  return data as Pill[];
 }
 
 export async function createPill(pill: Partial<Pill>): Promise<Pill> {

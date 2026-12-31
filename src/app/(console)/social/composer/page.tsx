@@ -98,6 +98,8 @@ function ComposerInner() {
 
   const [pills,    setPills]    = useState<SourcePill[]>([]);
   const [loadingSources, setLoadingSources] = useState(false);
+  const [sourcesError, setSourcesError] = useState(false);
+  const [sourcesRetry, setSourcesRetry] = useState(0);
 
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -119,19 +121,22 @@ function ComposerInner() {
   // gestisce filtri format, search, e thumbnail).
   useEffect(() => {
     if (sourceKind === 'pill' && pills.length === 0) {
+      let active = true;
       setLoadingSources(true);
+      setSourcesError(false);
       import('@/lib/data').then(({ getPills }) => getPills())
         .then(allPills => {
           const filtered = allPills
             .filter(p => (p.status === 'published' || p.status === 'scheduled') && p.image_url)
             .slice(0, 30)
             .map(p => ({ id: p.id, title: p.title, type: p.type, image_url: p.image_url ?? null }));
-          setPills(filtered);
+          if (active) setPills(filtered);
         })
-        .catch(() => setPills([]))
-        .finally(() => setLoadingSources(false));
+        .catch(() => { if (active) { setPills([]); setSourcesError(true); } })
+        .finally(() => { if (active) setLoadingSources(false); });
+      return () => { active = false; };
     }
-  }, [sourceKind, pills.length]);
+  }, [sourceKind, sourcesRetry]);
 
   const selectedCount = useMemo(() => Object.values(selected).filter(Boolean).length, [selected]);
 
@@ -181,7 +186,7 @@ function ComposerInner() {
     setSelected(next);
   };
 
-  const canGenerate = selectedCount > 0 && sourceKind !== 'manual' && !!sourceId;
+  const canGenerate = selectedCount > 0 && sourceKind !== 'manual' && !!sourceId && (sourceKind !== 'pill' || (!sourcesError && !loadingSources));
   const activeFormats=Object.entries(selected).filter(([,on])=>on).map(([key])=>key.split(':')[1]);
   const carouselSelected=activeFormats.some(f=>f==='carousel'||f==='photo_mode');
   const onlyEditorialCarousel=sourceKind==='pill'&&activeFormats.length>0&&activeFormats.every(f=>f==='carousel');
@@ -291,6 +296,8 @@ function ComposerInner() {
             {sourceKind === 'pill' ? (
               loadingSources ? (
                 <div className="typ-caption" style={{ color: 'var(--text-muted)' }}>Carico…</div>
+              ) : sourcesError ? (
+                <div role="alert" className="typ-caption">Elenco pill non disponibile. <button className="btn btn-ghost btn-sm" onClick={() => setSourcesRetry(n => n + 1)}>Riprova</button></div>
               ) : (
                 <select value={sourceId} onChange={e => setSourceId(e.target.value)} className="input w-full">
                   <option value="">— Seleziona pill —</option>

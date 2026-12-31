@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { getPills, type Pill } from '@/lib/data';
 import {
   Pill as PillIcon,
   AlertTriangle,
@@ -45,10 +46,7 @@ interface MacStatus {
 
 interface R2Summary { connected: boolean; totals: { allAssets: number; sizeHuman: string }; }
 
-interface Pill {
-  id: string; title: string; status: 'draft' | 'scheduled' | 'published' | 'rejected';
-  scheduled_at: string | null; audit_flags: Array<{ term: string }> | null;
-}
+
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -91,7 +89,7 @@ export default function DashboardPage() {
   const [diagnostics, setDiagnostics] = useState<DiagnosticsData | null>(null);
   const [macStatus, setMacStatus] = useState<MacStatus | null>(null);
   const [r2Summary, setR2Summary] = useState<R2Summary | null>(null);
-  const [pills, setPills] = useState<Pill[]>([]);
+  const [pills, setPills] = useState<Pill[] | null>(null);
   const [printfulOrphans, setPrintfulOrphans] = useState<number>(0);
   const [openReports, setOpenReports] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -107,7 +105,7 @@ export default function DashboardPage() {
       fetch('/api/dev/diagnostics',       { cache: 'no-store' }).then(r => r.json() as Promise<DiagnosticsData>).then(p => setDiagnostics(p)).catch(() => {}),
       fetch('/api/dev/mac-status',        { cache: 'no-store' }).then(r => {if(!r.ok)throw Error('Unavailable');return r.json() as Promise<MacStatus>;}).then(p => setMacStatus(p)).catch(() => setMacStatus(null)),
       fetch('/api/dev/r2/summary?fast=1', { cache: 'no-store' }).then(r => r.json() as Promise<R2Summary>).then(p => setR2Summary(p)).catch(() => {}),
-      fetch('/api/dev/pills',             { cache: 'no-store' }).then(r => r.json() as Promise<Pill[]>).then(p => setPills(p ?? [])).catch(() => {}),
+      getPills().then(p => setPills(p)).catch(() => setPills(null)),
       fetch('/api/dev/pod/printful/orphans', { cache: 'no-store' }).then(r => r.json() as Promise<{ count?: number }>).then(p => setPrintfulOrphans(p?.count ?? 0)).catch(() => {}),
       fetch('/api/dev/reports?status=open', { cache: 'no-store' }).then(r => r.json() as Promise<{ openCount?: number }>).then(p => setOpenReports(p?.openCount ?? 0)).catch(() => {}),
     ];
@@ -128,7 +126,7 @@ export default function DashboardPage() {
     return () => { stop(); document.removeEventListener('visibilitychange', onVis); };
   }, [loadData]);
 
-  const { drafts, scheduledToday, flaggedDrafts } = useMemo(() => countDraftsAndScheduled(pills), [pills]);
+  const { drafts, scheduledToday, flaggedDrafts } = useMemo(() => countDraftsAndScheduled(pills ?? []), [pills]);
   const errors24h = macStatus?.queue?.openFailed24h ?? null;
   const pendingStuck = macStatus?.queue.pendingStuck ?? 0;
 
@@ -192,15 +190,16 @@ export default function DashboardPage() {
         <div className="card-head">
           <div>
             <div className="typ-micro">Le tue azioni</div>
-            <div className="typ-h2 mt-1">{actions.length > 0 ? `${actions.length} da sistemare` : errors24h===null?'Registro errori non disponibile':'Tutto tranquillo'}</div>
+            <div className="typ-h2 mt-1">{actions.length > 0 ? `${actions.length} da sistemare` : errors24h===null?'Registro errori non disponibile':pills===null?'Elenco pill non disponibile':'Tutto tranquillo'}</div>
           </div>
-          {actions.length === 0 && errors24h!==null && <CheckCircle2 className="w-6 h-6 text-[color:var(--ok)]" />}
+          {actions.length === 0 && errors24h!==null && pills!==null && <CheckCircle2 className="w-6 h-6 text-[color:var(--ok)]" />}
         </div>
         <div className="card-body">
+          {pills===null&&<p role='alert' className='typ-caption'>Elenco pill non disponibile. Aggiorna per verificare le bozze.</p>}
           {errors24h===null&&actions.length>0&&<p role='alert' className='typ-caption'>Registro errori non disponibile.</p>}
           {actions.length === 0 ? (
             <p className="typ-body text-[color:var(--text-muted)]">
-              {errors24h===null?'Non è possibile confermare lo stato degli errori. Riprova.':'Nessuna pill in attesa, zero errori aperti nelle ultime 24 ore, nessun job bloccato. Puoi proseguire senza interventi urgenti.'}
+              {errors24h===null?'Non è possibile confermare lo stato degli errori. Riprova.':pills===null?'Non è possibile confermare le pill in attesa.':'Nessuna pill in attesa, zero errori aperti nelle ultime 24 ore, nessun job bloccato. Puoi proseguire senza interventi urgenti.'}
             </p>
           ) : (
             <div

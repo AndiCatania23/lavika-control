@@ -1,6 +1,10 @@
 import { publicationPatch } from '@/lib/pillSchedule';
 import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
+import { requireControlAdmin } from '@/lib/meta/control-admin';
+
+export const dynamic = 'force-dynamic';
+const listHeaders = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
 
 interface PillViewStats {
   views: number;
@@ -30,9 +34,11 @@ async function loadPillViewStats(): Promise<Map<string, PillViewStats>> {
   return map;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireControlAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.code }, { status: auth.status, headers: listHeaders });
   if (!supabaseServer) {
-    return NextResponse.json([]);
+    return NextResponse.json({ error: 'Servizio non disponibile.' }, { status: 503, headers: listHeaders });
   }
 
   const [pillsRes, viewStats] = await Promise.all([
@@ -43,9 +49,9 @@ export async function GET() {
     loadPillViewStats(),
   ]);
 
-  if (pillsRes.error) {
+  if (pillsRes.error || !Array.isArray(pillsRes.data)) {
     console.error('Error fetching pills:', pillsRes.error);
-    return NextResponse.json([], { status: 500 });
+    return NextResponse.json({ error: 'Elenco pill non disponibile.' }, { status: 503, headers: listHeaders });
   }
 
   const pills = (pillsRes.data ?? []).map((pill: Record<string, unknown>) => {
@@ -60,7 +66,7 @@ export async function GET() {
     return pill;
   });
 
-  return NextResponse.json(pills);
+  return NextResponse.json(pills, { headers: listHeaders });
 }
 
 export async function POST(request: Request) {
