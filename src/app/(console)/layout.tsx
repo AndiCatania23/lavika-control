@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { readPillReview, pillReviewPath } from '@/lib/pill-review-link';
 import { useAuth } from '@/lib/auth';
 import { AppShell } from '@/components/AppShell';
 
@@ -40,7 +41,12 @@ export default function ConsoleLayout({ children }: { children: React.ReactNode 
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!isLoading && !user) router.replace('/login');
+    if (!isLoading && !user) {
+      const current = new URL(window.location.href);
+      const review = current.pathname === '/pills' ? readPillReview(current.searchParams) : null;
+      const returnTo = review?.mode === 'review' ? pillReviewPath(review.id) : null;
+      router.replace(returnTo ? '/login?returnTo=' + encodeURIComponent(returnTo) : '/login');
+    }
   }, [user, isLoading, router]);
 
   if (isLoading || !user) {

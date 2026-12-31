@@ -1,6 +1,9 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { controlAuthFetch } from '@/lib/control-auth-fetch';
+import { readPillReview } from '@/lib/pill-review-link';
 import { romeInput, romeInstant } from '@/lib/pillSchedule';
 import { EditorialCarousel } from '@/components/EditorialCarousel';
 import { ModalConfirm } from '@/components/ModalConfirm';
@@ -755,6 +758,17 @@ function SourcesSheet({ onClose }: { onClose: () => void }) {
 type View = 'list' | 'create' | 'edit';
 
 export default function PillsPage() {
+  return <Suspense fallback={<div className="typ-caption text-center py-6">Carico…</div>}><PillsPageInner /></Suspense>;
+}
+
+function PillsPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const target = readPillReview(searchParams);
+  const reviewMode = target.mode !== 'list';
+  const reviewId = target.mode === 'review' ? target.id : null;
+  const [reviewError, setReviewError] = useState('');
+  const loadVersion = useRef(0);
   const [pills, setPills] = useState<Pill[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPill, setSelectedPill] = useState<Pill | null>(null);
@@ -784,23 +798,63 @@ export default function PillsPage() {
   const { showToast } = useToast();
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
-    const data = await getPills();
-    setPills(data);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+    setReviewError('');
+    if (reviewMode) {
+      // Never use the legacy list endpoint or select another pill to fulfil a review link.
+      setPills([]);
+      setSelectedPill(null);
+      if (!reviewId) {
+        setReviewError('Collegamento alla pillola non valido.');
+        setLoading(false);
+        return;
+      }
+      try {
+        const response = await controlAuthFetch('/api/console/pills/review?id=' + encodeURIComponent(reviewId));
+        const body = await response.json().catch(() => null);
+        if (version !== loadVersion.current) return;
+        if (!response.ok) {
+          setReviewError(response.status === 409 ? 'La pillola indicata non è più in bozza.' :
+            response.status === 404 ? 'La pillola indicata non è disponibile.' :
+            response.status === 401 || response.status === 403 ? 'Sessione non autorizzata. Accedi nuovamente a Control.' :
+            'Impossibile verificare la pillola. Riprova.');
+        } else if (body?.id === reviewId && body.status === 'draft' && body.is_published !== true) {
+          setPills([body]);
+          setSelectedPill(body);
+        } else {
+          setReviewError('La pillola indicata non è più in bozza o non è disponibile.');
+        }
+      } catch {
+        if (version === loadVersion.current) setReviewError('Impossibile verificare la pillola. Riprova.');
+      } finally {
+        if (version === loadVersion.current) setLoading(false);
+      }
+    } else {
+      const data = await getPills();
+      if (version !== loadVersion.current) return;
+      setPills(data);
+      setLoading(false);
+    }
+  }, [reviewMode, reviewId]);
 
   useEffect(() => {
-    if (!pills.some(p => p.status === 'scheduled')) return;
+    setView('list');
+    setSelectedPill(null);
+    if (reviewMode) setFilterStatus('draft');
+    void load();
+    return () => { ++loadVersion.current; };
+  }, [load, reviewMode]);
+
+  useEffect(() => {
+    if (reviewMode || !pills.some(p => p.status === 'scheduled')) return;
     const timer = window.setInterval(async () => {
       if (document.hidden || !pills.some(p => p.status === 'scheduled' && Date.parse(p.scheduled_at || '') <= Date.now())) return;
       const refreshed = await getPills();
       if (refreshed.length) setPills(refreshed);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [pills]);
+  }, [pills, reviewMode]);
 
   const filtered = useMemo(() => pills.filter(p => {
     if (filterStatus && p.status !== filterStatus) return false;
@@ -818,7 +872,14 @@ export default function PillsPage() {
   }), [pills, filterStatus, filterCategory, filterGeneratedBy, search]);
 
   // Keep selected pill fresh when pills reload
-  const freshSelected = selectedPill ? (pills.find(p => p.id === selectedPill.id) || selectedPill) : null;
+  const freshSelected = reviewMode
+    ? (reviewId && !loading && !reviewError ? pills.find(p => p.id === reviewId && p.status === 'draft' && p.is_published !== true) ?? null : null)
+    : selectedPill ? (pills.find(p => p.id === selectedPill.id) || selectedPill) : null;
+  const closeReview = () => {
+    setSelectedPill(null);
+    setView('list');
+    router.replace('/pills?filter=draft');
+  };
 
   // ── Actions ──
 
@@ -971,7 +1032,7 @@ export default function PillsPage() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const showMobileDetail = !isWide && freshSelected !== null && view === 'list';
+  const showMobileDetail = !reviewMode && !isWide && freshSelected !== null && view === 'list';
 
   // Count
   const drafts = pills.filter(p => p.status === 'draft').length;
@@ -992,6 +1053,24 @@ export default function PillsPage() {
         style={{ display: 'none' }}
       />
 
+      {reviewMode && view === 'list' && (
+        <section className="vstack" aria-label="Revisione della pillola" style={{ gap: 'var(--s4)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={closeReview}><ChevronLeft className="w-4 h-4" /> Torna alle bozze</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()} disabled={loading}><RefreshCw className="w-4 h-4" /> Aggiorna</button>
+          </div>
+          {loading ? <div role="status" className="typ-caption text-center py-6">Verifica della pillola…</div> :
+           reviewError ? <div role="alert" className="card card-body typ-label">{reviewError}</div> :
+           freshSelected ? <div className="card card-body min-w-0" data-review-pill={freshSelected.id}>
+             <PillDetail key={freshSelected.id + freshSelected.scheduled_at}
+               pill={freshSelected}
+               onSchedule={iso => doUpdate(freshSelected.id, { status: 'scheduled', scheduled_at: iso }, 'Programmata con notifica · ' + fmtDateIT(iso))}
+               onClose={closeReview} onAction={a => handleAction(freshSelected, a)} saving={saving} />
+           </div> : <div role="alert" className="card card-body typ-label">La pillola indicata non è disponibile.</div>}
+        </section>
+      )}
+
+      {!reviewMode && <>
       {/* Toolbar — mobile: search fullwidth, buttons row below; wide: single row */}
       <div className="flex items-center gap-2 flex-col sm:flex-row sm:flex-wrap">
         <div className="relative w-full sm:grow" style={{ minWidth: 220 }}>
@@ -1107,6 +1186,8 @@ export default function PillsPage() {
           )}
         </div>
       )}
+
+      </>}
 
       {/* DETAIL sheet — mobile only */}
       {showMobileDetail && freshSelected && (

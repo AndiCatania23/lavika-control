@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { safePillReviewReturn } from '@/lib/pill-review-link';
 import { useAuth } from '@/lib/auth';
 import { Mail, Lock, LogIn } from 'lucide-react';
 
@@ -23,7 +24,8 @@ export default function LoginPage() {
     if (result.error) {
       setError(result.error);
     } else {
-      router.replace('/dashboard');
+      const values = new URL(window.location.href).searchParams.getAll('returnTo');
+      router.replace(values.length === 1 ? safePillReviewReturn(values[0]) ?? '/dashboard' : '/dashboard');
     }
     setIsLoading(false);
   };
