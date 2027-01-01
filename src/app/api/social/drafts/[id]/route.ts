@@ -1,3 +1,4 @@
+import {publishedPill} from '@/lib/social/schedule-immediate';
 import {isPrivateRecipe,reviewCurrent} from '@/lib/social/private-editorial/core';
 import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
 import {requireControlAdmin} from '@/lib/meta/control-admin';
@@ -83,7 +84,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (draft.source_type === 'pill' && draft.source_id) {
     const { data: pill } = await supabaseServer
       .from('pills')
-      .select('id, title, content, type, pill_category, image_url, source_attribution, status')
+      .select('id, title, content, type, pill_category, image_url, source_attribution, status, is_published, published_at')
       .eq('id', draft.source_id)
       .maybeSingle();
     source = pill;
@@ -105,7 +106,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     catch {return NextResponse.json({error:'Staging privato non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});}
   }
   return NextResponse.json({
-    draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
+    draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,sourcePublished:atlasReview&&publishedPill(source),privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
       latestJob: jobByVariant.get(v.id) ?? null,

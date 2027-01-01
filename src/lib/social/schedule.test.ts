@@ -48,3 +48,21 @@ test('explicit scheduled private five-card and Story delivery, unchanged manual 
   assert.equal(publishes,1);
  }
 });
+
+import {immediateRequest,immediateDue,immediateVariant,publishedPill} from './schedule-immediate';
+test('immediate: only explicit channel, rights, digest and optimistic version; no timing override',()=>{
+ const b={immediate:true,channel:'instagram',confirmed:true,rightsConfirmed:true,cancel:false,digest:'a'.repeat(64),expected:'2027-01-01T10:00:00Z'};
+ assert(immediateRequest(b));
+ for(const patch of [{channel:'tiktok'},{channel:undefined},{confirmed:false},{rightsConfirmed:false},{cancel:true},{local:'2027-01-01T12:00'},{expected:''},{digest:'invalid'},{immediate:false}])assert(!immediateRequest({...b,...patch}));
+ const now=Date.parse('2027-01-01T10:00:00Z');assert.equal(Date.parse(immediateDue(now))-now,45000);
+});
+test('immediate: only new ATLAS carousel/story, channel must match, null caption allowed',()=>{
+ const v={asset_meta:{recipe:'editorial_private_v1',atlasReview:true},status:'asset_ready',platform:'instagram',format:'story',scheduled_at:null,external_post_id:null,published_at:null,caption:null,caption_needs_review:false};
+ assert(immediateVariant(v,'instagram'));assert(immediateVariant({...v,format:'carousel'},'instagram'));assert(immediateVariant({...v,platform:'facebook'},'facebook'));
+ for(const patch of [{status:'scheduled'},{status:'publishing'},{status:'published'},{status:'failed'},{scheduled_at:'2027-01-01'},{external_post_id:'existing'},{published_at:'2027-01-01'},{caption_needs_review:true},{asset_meta:{recipe:'editorial_private_v1'}},{format:'story_video'},{platform:'facebook'}])assert(!immediateVariant({...v,...patch},'instagram'));
+});
+test('immediate: source really published, not simply draft status or later date',()=>{
+ const t=Date.parse('2027-01-01T10:00:00Z'),p={status:'published',is_published:true,published_at:'2027-01-01T09:00:00Z'};
+ assert(publishedPill(p,t));
+ for(const patch of [{status:'draft'},{status:'scheduled'},{is_published:false},{published_at:null},{published_at:'2027-01-01T11:00:00Z'}])assert(!publishedPill({...p,...patch},t));
+});
