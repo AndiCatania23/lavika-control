@@ -1,4 +1,5 @@
 'use client';
+import {romeInput,romeInstant} from '@/lib/pillSchedule';
 
 import {PrivateEditorialPreview} from '@/components/PrivateEditorialPreview';
 import {EditorialMemory, type Research} from '@/components/EditorialMemory';
@@ -32,6 +33,7 @@ interface Variant {
   asset_type: 'image' | 'video' | 'album' | null;
   asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; slides_count?: number; editorial?: { research?:Research; angle:string; review:string; previews?:string[]; audit?:{scores:Record<string,number>}; sources:{credit:string;page:string|null;author?:string;rights?:string;width?:number;height?:number}[] } } | null;
   scheduled_at: string | null;
+  updated_at:string;
   published_at: string | null;
   external_post_id: string | null;
   external_post_url: string | null;
@@ -69,6 +71,7 @@ interface DraftResponse {
   sourceChanged?: boolean;
   privateReviewDigest?: string|null;
   privatePublishEnabled?: boolean;
+  scheduleEnabled?:boolean;
 }
 
 const PLATFORM_META = {
@@ -161,9 +164,13 @@ export default function DraftPreviewPage() {
       if (cs === 'queued' || cs === 'claimed') return true;
       return false;
     });
-    if (!needsPolling) return;
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
+    const dueNow=data.variants.filter(v=>v.status==='scheduled'&&v.scheduled_at).map(v=>Date.parse(v.scheduled_at!));
+    if(!needsPolling&&!dueNow.length)return;
+    const wait=needsPolling?3000:Math.min(60000,Math.max(15000,Math.min(...dueNow)-Date.now()));
+    const t=setTimeout(()=>{if(document.visibilityState==='visible')void load();},wait);
+    const refresh=()=>{if(document.visibilityState==='visible')void load()};
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{clearTimeout(t);document.removeEventListener('visibilitychange',refresh)};
   }, [data, load]);
 
   if (loading && !data) {
@@ -230,7 +237,7 @@ export default function DraftPreviewPage() {
         <strong>{data.sourceChanged ? 'Pill modificata o non disponibile' : 'Bozza privata · ATLAS'}</strong>
         <p className="typ-caption mt-1">{data.sourceChanged
           ? 'Controlla la fonte prima di procedere. Questa versione non può essere approvata.'
-          : 'Puoi rivedere le immagini, modificare i testi e approvare il materiale. Nessun invio ai social.'}</p>
+          : data.scheduleEnabled?'Rivedi immagini e testi, approva il pacchetto e programma ogni canale con conferma esplicita. La Pill deve essere pubblicata prima dell’invio.':'Puoi rivedere le immagini, modificare i testi e approvare il materiale. Nessun invio ai social.'}</p>
       </div>}
       {editorial && <section className="card card-body vstack-tight">
         <h3>Controllo editoriale</h3>
@@ -250,7 +257,7 @@ export default function DraftPreviewPage() {
             <div className="grow min-w-0">
               <h2 id="approval-title" className="typ-label">{isApproved ? 'Pacchetto approvato' : 'Da approvare'}</h2>
               <p className="typ-caption mt-1" style={{ color: 'var(--text-muted)' }}>
-                {isApproved ? (isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata in pausa. Nessun asset pubblico.':'Le varianti pronte possono essere pubblicate singolarmente.') : 'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
+                {isApproved ? (data.scheduleEnabled&&!data.sourceChanged?'Revisione approvata. Puoi programmare i singoli canali disponibili qui sotto.':isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata non disponibile.':'Le varianti pronte possono essere pubblicate singolarmente.') : 'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
               </p>
             </div>
             {!isApproved && (
@@ -282,7 +289,7 @@ export default function DraftPreviewPage() {
       {/* Variants */}
       <div className="vstack" style={{ gap: 'var(--s4)' }}>
         {variants.map(v => (
-          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={isApproved || !draft.requires_approval} onChanged={load} />
+          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={draft.status!=='cancelled'&&(isApproved || !draft.requires_approval)} scheduleEnabled={data.scheduleEnabled===true} onChanged={load} />
         ))}
       </div>
     </div>
@@ -293,7 +300,7 @@ export default function DraftPreviewPage() {
    VariantCard — preview asset + caption editor + publish button
    ────────────────────────────────────────────────────────────────── */
 
-function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draftApproved, onChanged }: { variant: Variant; privateReviewDigest:string|null; privatePublishEnabled:boolean; draftApproved: boolean; onChanged: () => void }) {
+function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draftApproved, scheduleEnabled,onChanged }: { variant: Variant; privateReviewDigest:string|null; privatePublishEnabled:boolean; draftApproved: boolean; scheduleEnabled:boolean; onChanged: () => void }) {
   const meta = PLATFORM_META[variant.platform] ?? PLATFORM_META.instagram;
   const Icon = meta.Icon;
   const statusInfo = STATUS_LABEL[variant.status];
@@ -301,6 +308,10 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
   const [captionDraft, setCaptionDraft] = useState(variant.caption ?? '');
   const [savingCaption, setSavingCaption] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [scheduleOpen,setScheduleOpen]=useState(false);
+  const [scheduleAt,setScheduleAt]=useState(()=>romeInput(new Date(variant.scheduled_at??Date.now()+3600000)));
+  const [scheduleRights,setScheduleRights]=useState(false);
+  const [scheduling,setScheduling]=useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   /** Carousel slide navigation (per asset_urls multi-image) */
@@ -361,11 +372,23 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
     }
   };
 
+  const schedule=async(cancel:boolean)=>{
+    if(scheduling||captionDirty)return;
+    const instant=romeInstant(scheduleAt);
+    if(!cancel&&(!instant||Date.parse(instant)<=Date.now()+30000||!scheduleRights)){setActionError('Scegli un orario futuro valido (Roma) e conferma i diritti.');return;}
+    if(!confirm(cancel?'Annullare la programmazione?':`Programmare su ${meta.label} il ${scheduleAt.replace('T',' ')} (ora di Roma)? Il post verrà pubblicato automaticamente.`))return;
+    setScheduling(true);setActionError(null);
+    try {
+      const r=await socialRequest(`/api/social/variants/${variant.id}/schedule`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,cancel,local:scheduleAt,rightsConfirmed:scheduleRights,digest:privateReviewDigest,expected:variant.updated_at})});
+      const b=await r.json();if(!r.ok||!b.ok)throw Error(b.error||'Errore programmazione');
+      setScheduleOpen(false);setScheduleRights(false);onChanged();
+    }catch(e){setActionError(e instanceof Error?e.message:'Errore');}finally{setScheduling(false)}
+  };
   const isImage = variant.asset_type === 'image';
   const isVideo = variant.asset_type === 'video';
   const hasAsset = (privateDeck&&privateCount>=1)||Boolean(variant.asset_url) || Boolean(variant.asset_urls?.length);
   const assetCanPublish = hasAsset && (variant.status === 'asset_ready' || variant.status === 'scheduled' || (!privateDeck&&variant.status === 'failed'));
-  const canPublish = assetCanPublish && draftApproved && (!privateDeck||privatePublishEnabled);
+  const canPublish = assetCanPublish && variant.status!=='scheduled' && !(variant.status==='failed'&&variant.scheduled_at) && draftApproved && (!privateDeck||privatePublishEnabled);
   const isPublished = variant.status === 'published';
 
   // Constrain preview height on mobile so the card stays usable.
@@ -528,7 +551,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
           <textarea
             value={captionDraft}
             onChange={e => setCaptionDraft(e.target.value)}
-            disabled={isPublished || publishing}
+            disabled={isPublished || publishing || variant.status==='scheduled'||variant.status==='publishing'}
             rows={4}
             className="input"
             style={{ resize: 'vertical', minHeight: 80, fontFamily: 'inherit', fontSize: 13 }}
@@ -560,7 +583,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
                 : <><Send className="w-3.5 h-3.5" /> Pubblica subito</>}
             </button>
           )}
-          {privateDeck && draftApproved && !privatePublishEnabled && <span className="typ-caption">Pubblicazione privata in pausa · anteprima protetta</span>}
+          {privateDeck && draftApproved && !privatePublishEnabled && !isPublished && variant.status!=='scheduled' && <span className="typ-caption">{scheduleEnabled&&privateReviewDigest?'Anteprima protetta · programma con conferma':'Pubblicazione privata non disponibile · anteprima protetta'}</span>}
           {assetCanPublish && !draftApproved && !privateDeck && (
             <span className="typ-caption" style={{ color: 'var(--text-muted)' }}>Approva il pacchetto per pubblicare</span>
           )}
@@ -577,15 +600,22 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
           )}
           {!isPublished && (
             <>
-              <button disabled className="btn btn-ghost btn-sm" title="Schedule arriva nel prossimo step">
-                <Clock className="w-3.5 h-3.5" /> Programma
-              </button>
-              {!privateDeck&&<button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
+              {scheduleEnabled && draftApproved && hasAsset && ['asset_ready','scheduled'].includes(variant.status) && ['instagram','facebook'].includes(variant.platform) && ['carousel','story','story_video','feed_post'].includes(variant.format) && (!privateDeck||Boolean(privateReviewDigest)) && <button className="btn btn-ghost btn-sm" disabled={scheduling||captionDirty} onClick={()=>setScheduleOpen(!scheduleOpen)}><Clock className="w-3.5 h-3.5" /> {variant.status==='scheduled'?'Modifica orario':'Programma'}</button>}
+              {variant.status==='scheduled'&&<button className="btn btn-ghost btn-sm" disabled={scheduling} onClick={()=>schedule(true)}>Annulla programmazione</button>}
+              {!privateDeck&&!['scheduled','publishing'].includes(variant.status)&&<button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
                 <Trash2 className="w-3.5 h-3.5" /> Rimuovi
               </button>}
             </>
           )}
         </div>
+        {variant.status==='scheduled'&&variant.scheduled_at&&<p role="status" className="typ-caption mt-2">Programmato su {meta.label} · {new Intl.DateTimeFormat('it-IT',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Rome'}).format(new Date(variant.scheduled_at))} · Roma</p>}
+        {scheduleOpen&&<section aria-label={`Programmazione ${meta.label}`} className="space-y-2 border rounded-lg p-3 mt-2">
+           <label className="block" htmlFor={`schedule-${variant.id}`}>Data e ora · Roma</label>
+           <input id={`schedule-${variant.id}`} type="datetime-local" value={scheduleAt} min={romeInput(new Date(Date.now()+60000))} onChange={e=>setScheduleAt(e.target.value)} className="w-full max-w-full" />
+           <label className="flex items-center gap-2"><input type="checkbox" checked={scheduleRights} onChange={e=>setScheduleRights(e.target.checked)}/> Ho verificato la revisione e i diritti per {meta.label}.</label>
+           <p className="typ-caption">Pubblicazione automatica anche a Control chiuso. Se l'orario viene superato di oltre 15 minuti o il contenuto cambia, il post non parte.</p>
+           <button className="btn btn-primary btn-sm" onClick={()=>schedule(false)} disabled={scheduling||!scheduleRights||captionDirty}>Conferma programmazione</button>
+        </section>}
       </div>
       </div>
     </div>

@@ -5,7 +5,7 @@ import { NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabaseServer';
 import { deleteAssetFromUrl } from '@/lib/social/r2Cleanup';
 
-const EDITABLE_FIELDS = new Set(['caption', 'hashtags', 'scheduled_at', 'status']);
+const EDITABLE_FIELDS = new Set(['caption', 'hashtags']);
 
 /**
  * PATCH /api/social/variants/[id]
@@ -22,6 +22,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const {data:current,error:currentError}=await supabaseServer.from('social_variants').select('asset_meta,status').eq('id',id).maybeSingle();
   if(currentError||!current)return NextResponse.json({error:'Variant non trovata'},{status:404});
+  if(Object.keys(body).some(k=>!EDITABLE_FIELDS.has(k))||['scheduled','publishing'].includes(current.status))return NextResponse.json({error:'Annulla programmazione prima di modificare'},{status:409});
   if(isPrivateRecipe(current)&&(current.status!=='asset_ready'||Object.keys(body).some(k=>!['caption','hashtags'].includes(k))))return NextResponse.json({error:'Variante privata immutabile o modifica non consentita'},{status:409});
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [k, v] of Object.entries(body)) {
@@ -31,7 +32,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const { data, error } = await supabaseServer
     .from('social_variants')
     .update(updates)
-    .eq('id', id)
+    .eq('id', id).eq('status',current.status)
     .select('*')
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -56,9 +57,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // Read variant to get asset_url + draft_id
   const { data: variant } = await supabaseServer
     .from('social_variants')
-    .select('id, draft_id, asset_url,asset_meta')
+    .select('id, draft_id, asset_url,asset_meta,status')
     .eq('id', id)
-    .maybeSingle<{ id: string; draft_id: string; asset_url: string | null;asset_meta:{recipe?:string}|null }>();
+    .maybeSingle<{ id: string; draft_id: string; asset_url: string | null;asset_meta:{recipe?:string}|null;status:string }>();
 
   if (!variant) {
     return NextResponse.json({ ok: true, note: 'già eliminata' });
@@ -66,18 +67,11 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   if(isPrivateRecipe(variant))return NextResponse.json({error:'Eliminazione privata richiede cleanup verificato'},{status:409});
 
-  // 1. Delete R2 asset (best-effort, non bloccante)
-  let r2Result = null;
-  if (variant.asset_url && !variant.asset_url.includes('/social/editorial/')) {
-    r2Result = await deleteAssetFromUrl(variant.asset_url);
-  }
-
-  // 2. Delete variant from DB (cascade su social_asset_jobs)
-  const { error: delErr } = await supabaseServer
-    .from('social_variants')
-    .delete()
-    .eq('id', id);
-  if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 });
+  if(['scheduled','publishing'].includes(variant.status))return NextResponse.json({error:'Annulla prima la programmazione'},{status:409});
+  const deleted=await supabaseServer.from('social_variants').delete().eq('id',id).eq('status',variant.status).select('id').maybeSingle();
+  if(deleted.error||!deleted.data)return NextResponse.json({error:'Variante modificata o bloccata'},{status:409});
+  let r2Result=null;
+  if(variant.asset_url&&!variant.asset_url.includes('/social/editorial/'))r2Result=await deleteAssetFromUrl(variant.asset_url);
 
   // 3. Check se era l'ultima variant del draft → auto-delete draft
   const { count } = await supabaseServer

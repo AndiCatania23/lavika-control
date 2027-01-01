@@ -1,3 +1,4 @@
+import { publishPreparedVariant } from '@/lib/social/scheduled-publisher';
 import {isPrivateRecipe,type PrivateClaim} from '@/lib/social/private-editorial/core';
 import {PRIVATE_PUBLISH,privateRpc,publishPrivateClaim} from '@/lib/social/private-editorial/adapter';
 import {requireControlAdmin} from '@/lib/meta/control-admin';
@@ -28,36 +29,6 @@ import { canPublishApprovedDraft } from '@/lib/social/approval';
  *  5. Update status='published' + external_post_id + external_post_url + published_at
  *  6. On error: status='failed' + error message
  */
-/**
- * Build a publicly fetchable asset URL that Meta will accept.
- *
- * Strategia:
- *  A) Se MEDIA_PUBLIC_BASE_URL è settato a custom domain (es.
- *     media.lavikasport.app), riscrivo asset_url legacy `pub-*.r2.dev`
- *     → custom domain. Direct pass, niente hop Vercel. PREFERITO.
- *  B) Fallback al proxy Vercel `/api/social/asset-proxy/[variantId]`
- *     se per qualche motivo non riusciamo a riscrivere (custom domain
- *     non configurato).
- *
- * Cloudflare R2 `pub-*.r2.dev` raw è blacklistato da Instagram
- * (error 9004), quindi MAI passare quel dominio direttamente a Meta.
- */
-function getPublicAssetUrl(req: Request, variantId: string, assetUrl: string): string {
-  const isCustomDomain = !MEDIA_PUBLIC_BASE_URL.includes('pub-') || !MEDIA_PUBLIC_BASE_URL.includes('.r2.dev');
-  if (isCustomDomain) {
-    const rewritten = rewriteToPublicBase(assetUrl);
-    if (rewritten && !rewritten.includes('pub-') && !rewritten.includes('.r2.dev')) {
-      return rewritten;
-    }
-  }
-  // Fallback: Vercel proxy
-  const baseUrl =
-    process.env.NEXT_PUBLIC_SITE_URL
-    ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
-    ?? `https://${new URL(req.url).host}`;
-  return `${baseUrl}/api/social/asset-proxy/${variantId}`;
-}
-
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const routeAuth=await requireControlAdmin(req);if(!routeAuth.ok)return NextResponse.json({error:routeAuth.code},{status:routeAuth.status,headers:{'Cache-Control':'private, no-store'}});
   if (!supabaseServer) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
@@ -75,6 +46,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   if(variant.asset_meta?.atlasReview===true)return NextResponse.json({error:'Bozza ATLAS riservata alla revisione.'},{status:409});
   if(isPrivateRecipe(variant)){
+    if(variant.status==='scheduled')return NextResponse.json({error:'Annulla prima la programmazione'},{status:409});
     const auth=await requireControlAdmin(req);if(!auth.ok)return NextResponse.json({error:auth.code},{status:auth.status});
     const body=await req.json().catch(()=>null) as {confirmed?:boolean}|null;
     if(body?.confirmed!==true)return NextResponse.json({error:'Conferma pubblicazione esplicita'},{status:409});
@@ -107,77 +79,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: 'asset_url mancante — asset non ancora generato' }, { status: 400 });
   }
 
-  const allowedStatus = ['asset_ready', 'scheduled', 'failed'];
+  const allowedStatus = ['asset_ready', 'failed'];
+  if(variant.scheduled_at && variant.status==='failed')return NextResponse.json({error:'Esito programmato da riconciliare'}, {status:409});
   if (!allowedStatus.includes(variant.status)) {
     return NextResponse.json({ error: `Status corrente '${variant.status}' non permette la pubblicazione` }, { status: 400 });
   }
 
   // Mark publishing
-  await supabaseServer.from('social_variants').update({
+  const claimed = await supabaseServer.from('social_variants').update({
     status: 'publishing',
     error: null,
     updated_at: new Date().toISOString(),
-  }).eq('id', id);
+  }).eq('id', id).eq('status', variant.status).eq('updated_at',variant.updated_at).select('id').maybeSingle();
+  if(claimed.error||!claimed.data)return NextResponse.json({error:'Variante modificata o pubblicazione già iniziata'},{status:409});
 
   try {
-    let result: { id: string; permalink?: string; external_post_url?: string };
-
-    // Costruisci URL trusted per Meta: custom domain R2 (preferito) o proxy Vercel (fallback)
-    // Per carousel rewriteToPublicBase è idempotente sulle URL già su custom domain.
-    const publicAssetUrl = isCarousel ? '' : getPublicAssetUrl(req, id, variant.asset_url);
-    const publicAssetUrls: string[] = isCarousel
-      ? (variant.asset_urls as string[]).map((u) => rewriteToPublicBase(u) ?? u)
-      : [];
-
-    /* Routing platform × format. Format è quello selezionato nel Composer:
-         feed_post  → Feed (foto)
-         story      → Story 24h (foto)
-         story_video → Story 24h (video)
-         reel       → Reel feed permanente (video) — TBD
-         carousel   → Album foto multi-slide (IG + FB)
-       Riferimento: src/app/(console)/social/composer/page.tsx PLATFORMS array.
-       Per il fix del bug "ogni cosa va al Feed" (2026-04-30) il routing
-       per 'story' va a publishIgStoryPhoto / publishFbStoryPhoto (NON a
-       publishXxxPhotoPost che è solo Feed). */
-    const fmt = variant.format;
-    const caption = variant.caption ?? '';
-
-    if (variant.platform === 'instagram') {
-      if (fmt === 'story_video') {
-        const r = await publishIgStoryVideo({ videoUrl: publicAssetUrl, caption });
-        result = { id: r.id, permalink: r.permalink };
-      } else if (fmt === 'story') {
-        const r = await publishIgStoryPhoto({ imageUrl: publicAssetUrl, caption });
-        result = { id: r.id, permalink: r.permalink };
-      } else if (fmt === 'feed_post') {
-        const r = await publishIgPhotoPost({ imageUrl: publicAssetUrl, caption });
-        result = { id: r.id, permalink: r.permalink };
-      } else if (fmt === 'carousel') {
-        const r = await publishIgCarouselPost({ imageUrls: publicAssetUrls, caption });
-        result = { id: r.id, permalink: r.permalink };
-      } else {
-        throw new Error(`Format '${fmt}' su Instagram non ancora supportato (TODO: reel)`);
-      }
-    } else if (variant.platform === 'facebook') {
-      if (fmt === 'story_video') {
-        const r = await publishFbStoryVideo({ videoUrl: publicAssetUrl, caption });
-        result = { id: r.post_id ?? r.id, permalink: r.permalink_url };
-      } else if (fmt === 'story') {
-        const r = await publishFbStoryPhoto({ imageUrl: publicAssetUrl, caption });
-        result = { id: r.post_id ?? r.id, permalink: r.permalink_url };
-      } else if (fmt === 'feed_post') {
-        const r = await publishFbPhotoPost({ imageUrl: publicAssetUrl, caption });
-        result = { id: r.post_id ?? r.id, permalink: r.permalink_url };
-      } else if (fmt === 'carousel') {
-        const r = await publishFbCarouselPost({ imageUrls: publicAssetUrls, caption });
-        result = { id: r.post_id ?? r.id, permalink: r.permalink_url };
-      } else {
-        throw new Error(`Format '${fmt}' su Facebook non ancora supportato (TODO: reel)`);
-      }
-    } else {
-      throw new Error(`Platform '${variant.platform}' non supportata in questa versione`);
-    }
-
+    const result = await publishPreparedVariant(req,variant);
     const { data: updated } = await supabaseServer
       .from('social_variants')
       .update({

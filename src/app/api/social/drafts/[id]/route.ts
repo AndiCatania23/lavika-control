@@ -105,7 +105,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     catch {return NextResponse.json({error:'Staging privato non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});}
   }
   return NextResponse.json({
-    draft,atlasReview,sourceChanged,privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
+    draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
       latestJob: jobByVariant.get(v.id) ?? null,
@@ -188,12 +188,13 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // Collect asset URLs to cleanup
   const { data: vs } = await supabaseServer
     .from('social_variants')
-    .select('asset_url,asset_meta')
+    .select('asset_url,asset_meta,status')
     .eq('draft_id', id);
+  if((vs??[]).some(v=>['scheduled','publishing'].includes(v.status)))return NextResponse.json({error:'Annulla prima la programmazione'},{status:409});
   if((vs??[]).some(isPrivateRecipe))return NextResponse.json({error:'Eliminazione privata richiede cleanup verificato; nessun asset eliminato'},{status:409});
 
   const urls = (vs ?? []).map(v => v.asset_url).filter(Boolean) as string[];
-  const r2Results = urls.length > 0 ? await deleteAssetsFromUrls(urls) : [];
+
 
   // Delete draft (cascade su variants + jobs)
   const { error } = await supabaseServer
@@ -202,6 +203,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     .eq('id', id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  const r2Results = urls.length > 0 ? await deleteAssetsFromUrls(urls) : [];
   return NextResponse.json({
     ok: true,
     r2Cleanup: { total: urls.length, ok: r2Results.filter(r => r.ok).length },

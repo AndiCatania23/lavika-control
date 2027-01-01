@@ -24,10 +24,10 @@ export async function previewBytes(m:unknown,index:number,read:StorageReader){
  if(!validManifest(m)||!Number.isInteger(index)||index<1||index>m.cards.length)return null;
  const ref=m.cards[index-1].webp;const bytes=await read(ref);return verifyBytes(ref,bytes)?bytes:null;
 }
-export type PromotionDeps={read:StorageReader;promote:(key:string,bytes:Uint8Array,sha:string)=>Promise<string>;recordPromoted:(urls:string[])=>Promise<void>;publish:(platform:PrivateClaim['platform'],urls:string[],caption:string)=>Promise<{id:string;permalink?:string}>};
+export type PromotionDeps={read:StorageReader;promote:(key:string,bytes:Uint8Array,sha:string)=>Promise<string>;recordPromoted:(urls:string[])=>Promise<void>;publish:(platform:PrivateClaim['platform'],urls:string[],caption:string,kind?:'story'|'carousel')=>Promise<{id:string;permalink?:string}>};
 /** Must only receive claim from atomic reviewed DB transaction. No provider retry. */
-export async function executePrivateClaim(claim:PrivateClaim,deps:PromotionDeps){
- if(claim.manifest?.kind!==undefined||!uuid(claim.draftId)||!uuid(claim.variantId)||!digest(claim.digest)||!validManifest(claim.manifest)||!['instagram','facebook'].includes(claim.platform))throw Error('invalid claim');
+export async function executePrivateClaim(claim:PrivateClaim,deps:PromotionDeps,scheduled=false){
+ if((!scheduled&&claim.manifest?.kind!==undefined)||!uuid(claim.draftId)||!uuid(claim.variantId)||!digest(claim.digest)||!validManifest(claim.manifest)||!['instagram','facebook'].includes(claim.platform))throw Error('invalid claim');
  // Pre-validate every JPEG before first public write (incl. hash check); bounded deck size.
  const bytes=[] as Uint8Array[];
  for(const c of claim.manifest.cards){const b=await deps.read(c.jpeg);if(!verifyBytes(c.jpeg,b))throw Error('asset mismatch');bytes.push(b)}
@@ -35,7 +35,7 @@ export async function executePrivateClaim(claim:PrivateClaim,deps:PromotionDeps)
  for(const [i,c] of claim.manifest.cards.entries())urls.push(await deps.promote(`social/delivery/${claim.draftId}/${c.jpeg.sha}.jpg`,bytes[i],c.jpeg.sha));
  // Save immutable delivery URLs before calling provider. If recording fails, do not send.
  await deps.recordPromoted(urls);
- return deps.publish(claim.platform,urls,claim.caption);
+ return deps.publish(claim.platform,urls,claim.caption,claim.manifest.kind);
 }
 export function privateRefs(m:unknown){return validManifest(m)?m.cards.flatMap(c=>[c.jpeg.key,c.webp.key]):[];}
 
