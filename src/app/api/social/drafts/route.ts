@@ -39,15 +39,23 @@ export async function GET(request: Request) {
 
   // Fetch variants count per draft (for list badges)
   const draftIds = (drafts ?? []).map(d => d.id);
-  let variantsByDraft = new Map<string, { total: number; ready: number; published: number; failed: number; pending: number }>();
+  const variantChannels = new Map<string, {
+    platform: string; format: string; status: string;
+    scheduled_at: string | null; published_at: string | null;
+  }[]>();
+  const variantsByDraft = new Map<string, { total: number; ready: number; published: number; failed: number; pending: number }>();
   if (draftIds.length > 0) {
     const { data: variants, error: variantsError } = await supabaseServer
       .from('social_variants')
-      .select('draft_id, status, asset_url')
+      .select('draft_id, status, platform, format, scheduled_at, published_at')
       .in('draft_id', draftIds);
 
     if (variantsError) return NextResponse.json({error:'Elenco varianti non disponibile'}, {status:503,headers:{'Cache-Control':'private, no-store'}});
     for (const v of variants ?? []) {
+      const channels = variantChannels.get(v.draft_id) ?? [];
+      const {platform, format, status, scheduled_at, published_at} = v;
+      channels.push({platform, format, status, scheduled_at, published_at});
+      variantChannels.set(v.draft_id, channels);
       if (!variantsByDraft.has(v.draft_id)) {
         variantsByDraft.set(v.draft_id, { total: 0, ready: 0, published: 0, failed: 0, pending: 0 });
       }
@@ -77,6 +85,7 @@ export async function GET(request: Request) {
   const enriched = (drafts ?? [])
     .map(({variantGate: _gate, ...d}) => ({
       ...d,
+      variantChannels: variantChannels.get(d.id) ?? [],
       variantsSummary: variantsByDraft.get(d.id) ?? { total: 0, ready: 0, published: 0, failed: 0, pending: 0 },
       sourceImage: d.source_id ? sourceImages.get(d.source_id) ?? null : null,
     }))
