@@ -72,6 +72,7 @@ interface DraftResponse {
   atlasReview?: boolean;
   sourceChanged?: boolean;
   privateReviewDigest?: string|null;
+  privateRightsApproved?:boolean;
   privatePublishEnabled?: boolean;
   scheduleEnabled?:boolean;
   sourcePublished?:boolean;
@@ -103,15 +104,14 @@ export default function DraftPreviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingDraft, setDeletingDraft] = useState(false);
-  const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [approvalAction, setApprovalAction] = useState<'approve' | 'reject' | null>(null);
 
-  const updateApproval = async (action: 'approve' | 'reject') => {
+  const updateApproval = async (action: 'approve' | 'reject', approveRights=false) => {
     if (action === 'reject' && !confirm('Scartare questo pacchetto? Non verrà pubblicato.')) return;
     setApprovalAction(action);
     try {
       const response = await socialRequest(`/api/social/drafts/${draftId}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, rightsConfirmed,privateReviewDigest:data?.privateReviewDigest }),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(action==='approve'&&approveRights?{rightsConfirmed:true}:{}),privateReviewDigest:data?.privateReviewDigest }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
@@ -202,9 +202,9 @@ export default function DraftPreviewPage() {
   const { draft, variants, source } = data;
   const editorial = variants[0]?.asset_meta?.editorial;
   const isPrivateDraft=variants.some(v=>v.asset_meta?.recipe==='editorial_private_v1');
-  const verifyRights = isPrivateDraft||editorial?.sources?.some(s => s.rights === 'da_verificare');
+  const verifyRights = isPrivateDraft||variants.some(v=>v.asset_meta?.editorial?.sources?.some(s=>s.rights==='da_verificare'));
   const sourceImage = source?.image_url ?? source?.thumbnail_url;
-  const isApproved = Boolean(draft.approved_at) || draft.status === 'approved';
+  const isApproved = isPrivateDraft?(data.privateRightsApproved===true||draft.status==='published'):(Boolean(draft.approved_at) || draft.status === 'approved');
 
   return (
     <div className="vstack" style={{ gap: 'var(--s5)' }}>
@@ -251,7 +251,6 @@ export default function DraftPreviewPage() {
           {editorial.sources?.map((s,i)=><p key={i}>{i+1}. {s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}{s.author && ' · '+s.author}{s.width && s.height ? ' · '+s.width+' × '+s.height : ''}{s.rights==='da_verificare' && ' · Diritti da verificare'}</p>)}
         </details>
         {editorial.audit && <details><summary>Valutazione AI della bozza iniziale</summary><p className="typ-caption">{Object.entries(editorial.audit.scores).map(([k,v])=>k+' '+v+'/10').join(' · ')}</p></details>}
-        {verifyRights && !isApproved && <label className="typ-caption"><input type="checkbox" checked={rightsConfirmed} onChange={e=>setRightsConfirmed(e.target.checked)} /> Ho verificato i diritti d’uso e gli eventuali obblighi di credito delle foto.</label>}
       </section>}
       {draft.requires_approval && draft.status !== 'cancelled' && (
         <section className="card card-body" aria-labelledby="approval-title" style={{ borderColor: isApproved ? 'color-mix(in oklab, var(--ok) 35%, transparent)' : 'color-mix(in oklab, var(--accent-raw) 35%, transparent)' }}>
@@ -260,13 +259,13 @@ export default function DraftPreviewPage() {
             <div className="grow min-w-0">
               <h2 id="approval-title" className="typ-label">{isApproved ? 'Pacchetto approvato' : 'Da approvare'}</h2>
               <p className="typ-caption mt-1" style={{ color: 'var(--text-muted)' }}>
-                {isApproved ? (data.scheduleEnabled&&!data.sourceChanged?'Revisione approvata. Puoi pubblicare subito o programmare i singoli canali disponibili qui sotto.':isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata non disponibile.':'Le varianti pronte possono essere pubblicate singolarmente.') : 'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
+                {isApproved ? (data.scheduleEnabled&&!data.sourceChanged?'Revisione approvata. Puoi pubblicare subito o programmare i singoli canali disponibili qui sotto.':isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata non disponibile.':'Le varianti pronte possono essere pubblicate singolarmente.') : verifyRights?'Approva immagini, testi e diritti d’uso per questa revisione, inclusi eventuali crediti. Approvare non pubblica nulla.':'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
               </p>
             </div>
             {!isApproved && (
               <div className="flex gap-2 flex-wrap w-full sm:w-auto">
-                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null || (verifyRights && !rightsConfirmed)||(isPrivateDraft&&!data.privateReviewDigest)} onClick={() => updateApproval('approve')}>
-                  {approvalAction === 'approve' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Approva
+                <button className="btn btn-primary btn-sm grow sm:grow-0" disabled={approvalAction !== null || (isPrivateDraft&&!data.privateReviewDigest)} onClick={() => updateApproval('approve',verifyRights)}>
+                  {approvalAction === 'approve' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} {verifyRights?'Approva contenuto e diritti':'Approva'}
                 </button>
                 <button className="btn btn-ghost btn-sm grow sm:grow-0" disabled={approvalAction !== null} onClick={() => updateApproval('reject')} style={{ color: 'var(--danger)' }}>
                   <X className="w-4 h-4" /> Scarta
@@ -292,7 +291,7 @@ export default function DraftPreviewPage() {
       {/* Variants */}
       <div className="vstack" style={{ gap: 'var(--s4)' }}>
         {variants.map(v => (
-          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={draft.status!=='cancelled'&&(isApproved || !draft.requires_approval)} scheduleEnabled={data.scheduleEnabled===true} sourcePublished={data.sourcePublished===true} onChanged={load} />
+          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privateRightsApproved={data.privateRightsApproved===true} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={draft.status!=='cancelled'&&(isApproved || !draft.requires_approval)} scheduleEnabled={data.scheduleEnabled===true} sourcePublished={data.sourcePublished===true} onChanged={load} />
         ))}
       </div>
     </div>
@@ -303,7 +302,7 @@ export default function DraftPreviewPage() {
    VariantCard — preview asset + caption editor + publish button
    ────────────────────────────────────────────────────────────────── */
 
-function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draftApproved, scheduleEnabled,sourcePublished,onChanged }: { variant: Variant; privateReviewDigest:string|null; privatePublishEnabled:boolean; draftApproved: boolean; scheduleEnabled:boolean; sourcePublished:boolean; onChanged: () => void }) {
+function VariantCard({ variant, privateReviewDigest, privateRightsApproved, privatePublishEnabled, draftApproved, scheduleEnabled,sourcePublished,onChanged }: { variant: Variant; privateReviewDigest:string|null; privateRightsApproved:boolean; privatePublishEnabled:boolean; draftApproved: boolean; scheduleEnabled:boolean; sourcePublished:boolean; onChanged: () => void }) {
   const meta = PLATFORM_META[variant.platform] ?? PLATFORM_META.instagram;
   const Icon = meta.Icon;
   const statusInfo = STATUS_LABEL[variant.status];
@@ -314,10 +313,6 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
   const [scheduleOpen,setScheduleOpen]=useState<'now'|'later'|null>(null);
   const [queueNotice,setQueueNotice]=useState<{expected:string;dueAt:string}|null>(null);
   const [scheduleAt,setScheduleAt]=useState(()=>romeInput(new Date(variant.scheduled_at??Date.now()+3600000)));
-  const [rightsFor,setRightsFor]=useState<string|null>(null);
-  const rightsKey=variant.updated_at+'|'+(privateReviewDigest??'');
-  const scheduleRights=rightsFor===rightsKey;
-  const setScheduleRights=(checked:boolean)=>setRightsFor(checked?rightsKey:null);
   const [scheduling,setScheduling]=useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -382,14 +377,15 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
   const schedule=async(cancel:boolean,immediate=false)=>{
     if(scheduling||captionDirty||queuePending)return;
     const instant=romeInstant(scheduleAt);
-    if(!cancel&&!immediate&&(!instant||Date.parse(instant)<=Date.now()+30000||!scheduleRights)){setActionError('Scegli un orario futuro valido (Roma) e conferma i diritti.');return;}
-    if(immediate&&(!immediateVariant(variant,variant.platform)||!scheduleRights||!sourcePublished||!privateReviewDigest||!draftApproved||!scheduleEnabled))return;
-    if(!confirm(immediate?`Inserire in coda per pubblicare su ${meta.label}? Il contenuto sarà inviato al primo ciclo utile, solo su questo canale.`:cancel?'Annullare la programmazione?':`Programmare su ${meta.label} il ${scheduleAt.replace('T',' ')} (ora di Roma)? Il post verrà pubblicato automaticamente.`))return;
+    if(!cancel&&!immediate&&(!instant||Date.parse(instant)<=Date.now()+30000)){setActionError('Scegli un orario futuro valido (Roma).');return;}
+    if(!cancel&&privateDeck&&!privateRightsApproved){setActionError('Approva contenuto e diritti per questa revisione.');return;}
+    if(immediate&&(!immediateVariant(variant,variant.platform)||!sourcePublished||!privateReviewDigest||!draftApproved||!scheduleEnabled))return;
+    if(!confirm(immediate?`Inserire in coda per pubblicare su ${meta.label}? Il contenuto sarà inviato al primo ciclo utile, solo su questo canale.`:cancel?'Annullare la programmazione?':`Programmare su ${meta.label} il ${scheduleAt.replace('T',' ')} (ora di Roma)? Il post verrà pubblicato automaticamente.${privateDeck?'':' Confermi anche i diritti d’uso e gli eventuali obblighi di credito per questo contenuto?'}`))return;
     setScheduling(true);setActionError(null);
     try {
-      const r=await socialRequest(`/api/social/variants/${variant.id}/schedule`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,cancel,...(immediate?{immediate:true,channel:variant.platform}:{local:scheduleAt}),rightsConfirmed:scheduleRights,digest:privateReviewDigest,expected:variant.updated_at})});
+      const r=await socialRequest(`/api/social/variants/${variant.id}/schedule`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,cancel,...(immediate?{immediate:true,channel:variant.platform}:{local:scheduleAt}),...(!cancel?(privateDeck?{reuseApprovedRights:true}:{rightsConfirmed:true}):{}),digest:privateReviewDigest,expected:variant.updated_at})});
       const b=await r.json();if(!r.ok||!b.ok)throw Error(b.error||'Errore programmazione');
-      setScheduleOpen(null);setScheduleRights(false);setQueueNotice(immediate&&b.queued===true&&typeof b.dueAt==='string'?{expected:variant.updated_at,dueAt:b.dueAt}:null);onChanged();
+      setScheduleOpen(null);setQueueNotice(immediate&&b.queued===true&&typeof b.dueAt==='string'?{expected:variant.updated_at,dueAt:b.dueAt}:null);onChanged();
     }catch(e){setActionError(e instanceof Error?e.message:'Errore');}finally{setScheduling(false)}
   };
   const isImage = variant.asset_type === 'image';
@@ -399,7 +395,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
   const canPublish = assetCanPublish && variant.status!=='scheduled' && !(variant.status==='failed'&&variant.scheduled_at) && draftApproved && (!privateDeck||privatePublishEnabled);
   const isPublished = variant.status === 'published';
   const queuePending=queueNotice?.expected===variant.updated_at;
-  const canOfferImmediate=scheduleEnabled&&draftApproved&&hasAsset&&Boolean(privateReviewDigest)&&immediateVariant(variant,variant.platform);
+  const canOfferImmediate=scheduleEnabled&&draftApproved&&privateRightsApproved&&hasAsset&&Boolean(privateReviewDigest)&&immediateVariant(variant,variant.platform);
 
   // Constrain preview height on mobile so the card stays usable.
   // On tablet+ (md), switch to 2-col side-by-side.
@@ -593,7 +589,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
                 : <><Send className="w-3.5 h-3.5" /> Pubblica subito</>}
             </button>
           )}
-          {canOfferImmediate&&<button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||!sourcePublished||queuePending} onClick={()=>{setScheduleRights(false);setScheduleOpen(scheduleOpen==='now'?null:'now')}}><Send className="w-3.5 h-3.5" /> Pubblica subito</button>}
+          {canOfferImmediate&&<button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||!sourcePublished||queuePending} onClick={()=>{setScheduleOpen(scheduleOpen==='now'?null:'now')}}><Send className="w-3.5 h-3.5" /> Pubblica subito</button>}
           {canOfferImmediate&&!sourcePublished&&<span className="typ-caption">Pubblica prima la Pill per procedere subito.</span>}
           {privateDeck && draftApproved && !privatePublishEnabled && !isPublished && variant.status!=='scheduled' && <span className="typ-caption">{scheduleEnabled&&privateReviewDigest?'Anteprima protetta · invio con conferma':'Pubblicazione privata non disponibile · anteprima protetta'}</span>}
           {assetCanPublish && !draftApproved && !privateDeck && (
@@ -612,7 +608,7 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
           )}
           {!isPublished && (
             <>
-              {scheduleEnabled && draftApproved && hasAsset && ['asset_ready','scheduled'].includes(variant.status) && ['instagram','facebook'].includes(variant.platform) && ['carousel','story','story_video','feed_post'].includes(variant.format) && (!privateDeck||Boolean(privateReviewDigest)) && <button className="btn btn-ghost btn-sm" disabled={scheduling||captionDirty||queuePending} onClick={()=>{setScheduleRights(false);setScheduleOpen(scheduleOpen==='later'?null:'later')}}><Clock className="w-3.5 h-3.5" /> {variant.status==='scheduled'?'Modifica orario':'Programma'}</button>}
+              {scheduleEnabled && draftApproved && hasAsset && ['asset_ready','scheduled'].includes(variant.status) && ['instagram','facebook'].includes(variant.platform) && ['carousel','story','story_video','feed_post'].includes(variant.format) && (!privateDeck||(privateRightsApproved&&Boolean(privateReviewDigest))) && <button className="btn btn-ghost btn-sm" disabled={scheduling||captionDirty||queuePending} onClick={()=>{setScheduleOpen(scheduleOpen==='later'?null:'later')}}><Clock className="w-3.5 h-3.5" /> {variant.status==='scheduled'?'Modifica orario':'Programma'}</button>}
               {variant.status==='scheduled'&&<button className="btn btn-ghost btn-sm" disabled={scheduling} onClick={()=>schedule(true)}>Annulla programmazione</button>}
               {!privateDeck&&!['scheduled','publishing'].includes(variant.status)&&<button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
                 <Trash2 className="w-3.5 h-3.5" /> Rimuovi
@@ -622,17 +618,15 @@ function VariantCard({ variant, privateReviewDigest, privatePublishEnabled, draf
         </div>
         {variant.status==='scheduled'&&variant.scheduled_at&&<p role="status" className="typ-caption mt-2">Programmato su {meta.label} · {new Intl.DateTimeFormat('it-IT',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Rome'}).format(new Date(variant.scheduled_at))} · Roma</p>}
         {scheduleOpen==='now'&&canOfferImmediate&&<section aria-label={`Pubblica subito su ${meta.label}`} className="space-y-2 border rounded-lg p-3 mt-2">
-           <label className="flex items-center gap-2"><input type="checkbox" checked={scheduleRights} onChange={e=>setScheduleRights(e.target.checked)}/> Ho verificato la revisione e i diritti per {meta.label}.</label>
            <p className="typ-caption">Solo su {meta.label}. La presa in carico richiede di solito 45–105 secondi. Attendi lo stato Pubblicato.</p>
-           <button className="btn btn-primary btn-sm" disabled={scheduling||!scheduleRights||captionDirty||!sourcePublished||queuePending} onClick={()=>schedule(false,true)}>Conferma su {meta.label}</button>
+           <button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||!sourcePublished||queuePending} onClick={()=>schedule(false,true)}>Conferma su {meta.label}</button>
         </section>}
         {(queuePending||(queueNotice!==null&&variant.status==='scheduled'&&Date.parse(queueNotice.dueAt)===Date.parse(variant.scheduled_at??'')))&&<p role="status" className="typ-caption mt-2">Richiesta inserita in coda per {meta.label}. La pubblicazione non è ancora confermata.</p>}
         {scheduleOpen==='later'&&<section aria-label={`Programmazione ${meta.label}`} className="space-y-2 border rounded-lg p-3 mt-2">
            <label className="block" htmlFor={`schedule-${variant.id}`}>Data e ora · Roma</label>
            <input id={`schedule-${variant.id}`} type="datetime-local" value={scheduleAt} min={romeInput(new Date(Date.now()+60000))} onChange={e=>setScheduleAt(e.target.value)} className="w-full max-w-full" />
-           <label className="flex items-center gap-2"><input type="checkbox" checked={scheduleRights} onChange={e=>setScheduleRights(e.target.checked)}/> Ho verificato la revisione e i diritti per {meta.label}.</label>
            <p className="typ-caption">Pubblicazione automatica anche a Control chiuso. Se l'orario viene superato di oltre 15 minuti o il contenuto cambia, il post non parte.</p>
-           <button className="btn btn-primary btn-sm" onClick={()=>schedule(false)} disabled={scheduling||!scheduleRights||captionDirty}>Conferma programmazione</button>
+           <button className="btn btn-primary btn-sm" onClick={()=>schedule(false)} disabled={scheduling||captionDirty}>{privateDeck?'Conferma programmazione':'Conferma programmazione e diritti'}</button>
         </section>}
       </div>
       </div>

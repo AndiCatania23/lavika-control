@@ -66,3 +66,16 @@ test('immediate: source really published, not simply draft status or later date'
  assert(publishedPill(p,t));
  for(const patch of [{status:'draft'},{status:'scheduled'},{is_published:false},{published_at:null},{published_at:'2027-01-01T11:00:00Z'}])assert(!publishedPill({...p,...patch},t));
 });
+
+import {approvedRevisionRights} from './schedule-immediate';
+test('reuse rights only on persisted exact approved revision, not old digest or flag',()=>{
+ const d={status:'approved',requires_approval:true,approved_at:'2027-01-01T10:00:00Z'},digest='a'.repeat(64),deck={rights_confirmed:true,approved_digest:digest};
+ assert(approvedRevisionRights(d,deck,digest));
+ assert(!approvedRevisionRights(d,{...deck,rights_confirmed:false},digest));
+ assert(!approvedRevisionRights(d,deck,'b'.repeat(64)));
+ assert(!approvedRevisionRights(d,deck,null));
+ for(const patch of [{status:'draft'},{requires_approval:false},{approved_at:null},{approved_at:'invalid'}])assert(!approvedRevisionRights({...d,...patch},deck,digest));
+ const b={immediate:true,channel:'instagram',confirmed:true,reuseApprovedRights:true,cancel:false,digest,expected:'2027-01-01T10:00:00Z'};
+ assert(immediateRequest(b));
+ assert(!immediateRequest({...b,reuseApprovedRights:false}));
+});

@@ -9,7 +9,7 @@ export function publishedPill(p:unknown,now=Date.now()){
  return s.status==='published'&&s.is_published===true&&Number.isFinite(t)&&t<=now;
 }
 export function immediateRequest(b:Record<string,unknown>){
- return b.immediate===true&&b.cancel===false&&b.confirmed===true&&b.rightsConfirmed===true
+ return b.immediate===true&&b.cancel===false&&b.confirmed===true&&(b.rightsConfirmed===true||b.reuseApprovedRights===true)
  &&(b.channel==='instagram'||b.channel==='facebook')&&b.local===undefined
  &&typeof b.digest==='string'&&/^[a-f0-9]{64}$/.test(b.digest)
  &&typeof b.expected==='string'&&Number.isFinite(Date.parse(b.expected));
@@ -20,4 +20,13 @@ export function immediateVariant(v:unknown,channel:unknown){
  return meta?.recipe==='editorial_private_v1'&&meta?.atlasReview===true&&r.status==='asset_ready'
  &&r.platform===channel&&(channel==='instagram'||channel==='facebook')&&['story','carousel'].includes(String(r.format))
  &&r.scheduled_at===null&&r.external_post_id===null&&r.published_at===null&&r.caption_needs_review!==true;
+}
+
+/** Only an actual persisted private approval for this exact digest is reusable.
+ * The queue RPC rechecks the digest from the locked current draft atomically.
+ */
+export function approvedRevisionRights(draft:unknown,deck:unknown,digest:unknown){
+ if(!draft||typeof draft!=='object'||!deck||typeof deck!=='object'||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))return false;
+ const d=draft as Record<string,unknown>,r=deck as Record<string,unknown>;
+ return d.requires_approval===true&&d.status==='approved'&&typeof d.approved_at==='string'&&Number.isFinite(Date.parse(d.approved_at))&&r.rights_confirmed===true&&r.approved_digest===digest;
 }

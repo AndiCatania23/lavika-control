@@ -1,4 +1,4 @@
-import {publishedPill} from '@/lib/social/schedule-immediate';
+import {publishedPill,approvedRevisionRights} from '@/lib/social/schedule-immediate';
 import {isPrivateRecipe,reviewCurrent} from '@/lib/social/private-editorial/core';
 import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
 import {requireControlAdmin} from '@/lib/meta/control-admin';
@@ -100,13 +100,17 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const atlasReview=(variants??[]).some(v=>v.asset_meta?.atlasReview===true);
   const sourceChanged=atlasReview&&!reviewCurrent(variants??[],source);
   let privateReviewDigest:string|null=null;
+  let privateRightsApproved=false;
   if ((variants??[]).some(isPrivateRecipe)) {
     if (!PRIVATE_MODE()) return NextResponse.json({ error:'Staging privato non disponibile' },{status:503,headers:{'Cache-Control':'private, no-store'}});
-    try {const v=await privateRpc('private_editorial_digest',{p_draft:id});privateReviewDigest=typeof v==='string'?v:null;}
+    try {const v=await privateRpc('private_editorial_digest',{p_draft:id});privateReviewDigest=typeof v==='string'?v:null;
+      const deck=await supabaseServer.from('social_private_decks').select('rights_confirmed,approved_digest').eq('draft_id',id).maybeSingle();
+      if(deck.error)throw Error('approvazione privata non disponibile');
+      privateRightsApproved=!sourceChanged&&approvedRevisionRights(draft,deck.data,privateReviewDigest);}
     catch {return NextResponse.json({error:'Staging privato non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});}
   }
   return NextResponse.json({
-    draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,sourcePublished:atlasReview&&publishedPill(source),privateReviewDigest:sourceChanged?null:privateReviewDigest,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
+    draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,sourcePublished:atlasReview&&publishedPill(source),privateReviewDigest:sourceChanged?null:privateReviewDigest,privateRightsApproved,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
       latestJob: jobByVariant.get(v.id) ?? null,
