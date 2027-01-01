@@ -1,4 +1,5 @@
 'use client';
+import {supportsIgTags,normalizeIgHandle,igTagSummary,suggestIgTags,MAX_IG_TAGS,IG_KNOWN_PAGES} from '@/lib/social/instagram-tags';
 import {immediateVariant} from '@/lib/social/schedule-immediate';
 import {romeInput,romeInstant} from '@/lib/pillSchedule';
 
@@ -13,7 +14,7 @@ async function socialRequest(url: string, init: RequestInit) {
   if (data.session) headers.set('Authorization', 'Bearer ' + data.session.access_token);
   return fetch(url, { ...init, headers });
 }
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
 import {
@@ -33,6 +34,7 @@ interface Variant {
   asset_urls: string[] | null;
   asset_type: 'image' | 'video' | 'album' | null;
   asset_meta: { width?: number; height?: number; mime?: string; recipe?: string; atlasReview?:boolean; slides_count?: number; editorial?: { research?:Research; angle:string; review:string; previews?:string[]; audit?:{scores:Record<string,number>}; sources:{credit:string;page:string|null;author?:string;rights?:string;width?:number;height?:number}[] } } | null;
+  scheduledIgTags?:string[]|null;
   caption_needs_review?: boolean;
   scheduled_at: string | null;
   updated_at:string;
@@ -102,6 +104,7 @@ export default function DraftPreviewPage() {
 
   const [data, setData] = useState<DraftResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedVariantId,setSelectedVariantId]=useState<string|null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deletingDraft, setDeletingDraft] = useState(false);
   const [approvalAction, setApprovalAction] = useState<'approve' | 'reject' | null>(null);
@@ -204,10 +207,11 @@ export default function DraftPreviewPage() {
   const isPrivateDraft=variants.some(v=>v.asset_meta?.recipe==='editorial_private_v1');
   const verifyRights = isPrivateDraft||variants.some(v=>v.asset_meta?.editorial?.sources?.some(s=>s.rights==='da_verificare'));
   const sourceImage = source?.image_url ?? source?.thumbnail_url;
+  const visibleVariantId=variants.some(v=>v.id===selectedVariantId)?selectedVariantId:variants[0]?.id;
   const isApproved = isPrivateDraft?(data.privateRightsApproved===true||draft.status==='published'):(Boolean(draft.approved_at) || draft.status === 'approved');
 
   return (
-    <div className="vstack" style={{ gap: 'var(--s5)' }}>
+    <div className="vstack" style={{ gap: 'var(--s3)' }}>
       <div className="flex items-center gap-2 flex-wrap">
         <Link href="/social/drafts" className="btn btn-ghost btn-sm">
           <ArrowLeft className="w-4 h-4" /> Bozze
@@ -228,38 +232,30 @@ export default function DraftPreviewPage() {
         </button>}
       </div>
 
-      <div>
-        <h1 className="typ-h1">{draft.title}</h1>
-        <p className="typ-caption mt-1" style={{ color: 'var(--text-muted)' }}>
-          Pacchetto {draft.source_type} · {variants.length} variant{variants.length === 1 ? 'e' : 'i'} ·
-          stato bozza: <strong>{draft.status}</strong>
-        </p>
+      <div className="flex items-center gap-2 flex-wrap">
+        <h1 className="typ-h1" style={{minWidth:0,overflowWrap:'anywhere'}}>{draft.title}</h1>
+        {isApproved&&<span className="pill" style={{color:'var(--ok)',borderColor:'var(--ok)'}}>Approvato</span>}
       </div>
-
-      {data.atlasReview && <div className="card card-body" role={data.sourceChanged?'alert':'status'}>
-        <strong>{data.sourceChanged ? 'Pill modificata o non disponibile' : 'Bozza privata · ATLAS'}</strong>
-        <p className="typ-caption mt-1">{data.sourceChanged
-          ? 'Controlla la fonte prima di procedere. Questa versione non può essere approvata.'
-          : data.scheduleEnabled?'Rivedi immagini e testi, approva il pacchetto e pubblica subito o programma ogni canale con conferma esplicita. La Pill deve essere pubblicata prima dell’invio.':'Puoi rivedere le immagini, modificare i testi e approvare il materiale. Nessun invio ai social.'}</p>
+      {data.sourceChanged&&<div className="card card-body" role="alert">
+        <strong>Pill modificata o non disponibile</strong><p className="typ-caption mt-1">Controlla la fonte prima di procedere. Questa versione non può essere approvata.</p>
       </div>}
-      {editorial && <section className="card card-body vstack-tight">
-        <h3>Controllo editoriale</h3>
-        <p>{editorial.angle}</p>
-        <EditorialMemory research={editorial.research} draftId={draftId} request={socialRequest} />
-        {editorial.review && <p className="typ-caption">{editorial.review}</p>}
-        <details><summary>Foto e diritti · solo per la redazione</summary>
-          {editorial.sources?.map((s,i)=><p key={i}>{i+1}. {s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}{s.author && ' · '+s.author}{s.width && s.height ? ' · '+s.width+' × '+s.height : ''}{s.rights==='da_verificare' && ' · Diritti da verificare'}</p>)}
-        </details>
-        {editorial.audit && <details><summary>Valutazione AI della bozza iniziale</summary><p className="typ-caption">{Object.entries(editorial.audit.scores).map(([k,v])=>k+' '+v+'/10').join(' · ')}</p></details>}
-      </section>}
-      {draft.requires_approval && draft.status !== 'cancelled' && (
+      {/* Variants */}
+      <nav aria-label="Canali del pacchetto" className="flex flex-wrap gap-2">
+        {variants.map(v=>{const m=PLATFORM_META[v.platform],TabIcon=m.Icon;return <button key={v.id} type="button" className={`btn ${visibleVariantId===v.id?'btn-primary':'btn-ghost'}`} style={{flex:'1 1 124px',minWidth:0,height:'auto',padding:'10px 12px'}} aria-pressed={visibleVariantId===v.id} onClick={()=>setSelectedVariantId(v.id)}><TabIcon className="w-4 h-4 shrink-0"/><span className="text-left min-w-0"><span className="block">{m.label}</span><small className="block font-normal">{STATUS_LABEL[v.status].label}</small></span></button>})}
+      </nav>
+      <div className="vstack" style={{ gap: 'var(--s4)' }}>
+        {variants.map(v => (
+          <div key={v.id} hidden={v.id!==visibleVariantId}><VariantCard draftTitle={draft.title} sourceTitle={source?.title??''} variant={v} privateReviewDigest={data.privateReviewDigest??null} privateRightsApproved={data.privateRightsApproved===true} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={draft.status!=='cancelled'&&(isApproved || !draft.requires_approval)} scheduleEnabled={data.scheduleEnabled===true} sourcePublished={data.sourcePublished===true} onChanged={load} /></div>
+        ))}
+      </div>
+      {draft.requires_approval && draft.status !== 'cancelled'&&!isApproved && (
         <section className="card card-body" aria-labelledby="approval-title" style={{ borderColor: isApproved ? 'color-mix(in oklab, var(--ok) 35%, transparent)' : 'color-mix(in oklab, var(--accent-raw) 35%, transparent)' }}>
           <div className="flex items-start gap-3 flex-wrap">
             <ShieldCheck className="w-5 h-5 mt-0.5" style={{ color: isApproved ? 'var(--ok)' : 'var(--accent-raw)' }} />
             <div className="grow min-w-0">
-              <h2 id="approval-title" className="typ-label">{isApproved ? 'Pacchetto approvato' : 'Da approvare'}</h2>
+              <h2 id="approval-title" className="typ-label">Da approvare</h2>
               <p className="typ-caption mt-1" style={{ color: 'var(--text-muted)' }}>
-                {isApproved ? (data.scheduleEnabled&&!data.sourceChanged?'Revisione approvata. Puoi pubblicare subito o programmare i singoli canali disponibili qui sotto.':isPrivateDraft&&!data.privatePublishEnabled?'Revisione approvata; pubblicazione privata non disponibile.':'Le varianti pronte possono essere pubblicate singolarmente.') : verifyRights?'Approva immagini, testi e diritti d’uso per questa revisione, inclusi eventuali crediti. Approvare non pubblica nulla.':'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
+                {verifyRights?'Approva immagini, testi e diritti d’uso per questa revisione, inclusi eventuali crediti. Approvare non pubblica nulla.':'Controlla visual e caption. Approvare non pubblica nulla automaticamente.'}
               </p>
             </div>
             {!isApproved && (
@@ -278,22 +274,26 @@ export default function DraftPreviewPage() {
 
       {/* Source preview */}
       {sourceImage && (
-        <div className="card card-body flex items-center gap-3">
+        <details className="card card-body"><summary className="typ-label">Sorgente</summary><div className="flex items-center gap-3 mt-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={sourceImage} alt="" style={{ width: 80, height: 80, borderRadius: 'var(--r-sm)', objectFit: 'cover' }} />
           <div className="grow min-w-0">
             <div className="typ-micro" style={{ color: 'var(--text-muted)' }}>Sorgente</div>
             <div className="typ-label truncate">{source?.title ?? source?.id}</div>
           </div>
-        </div>
+        </div></details>
       )}
 
-      {/* Variants */}
-      <div className="vstack" style={{ gap: 'var(--s4)' }}>
-        {variants.map(v => (
-          <VariantCard key={v.id} variant={v} privateReviewDigest={data.privateReviewDigest??null} privateRightsApproved={data.privateRightsApproved===true} privatePublishEnabled={data.privatePublishEnabled===true} draftApproved={draft.status!=='cancelled'&&(isApproved || !draft.requires_approval)} scheduleEnabled={data.scheduleEnabled===true} sourcePublished={data.sourcePublished===true} onChanged={load} />
-        ))}
-      </div>
+      {editorial && <details className="card card-body vstack-tight">
+        <summary className="typ-label">Controllo editoriale e fonti</summary>
+        <p>{editorial.angle}</p>
+        <EditorialMemory research={editorial.research} draftId={draftId} request={socialRequest} />
+        {editorial.review && <p className="typ-caption">{editorial.review}</p>}
+        <details><summary>Foto e diritti · solo per la redazione</summary>
+          {editorial.sources?.map((s,i)=><p key={i}>{i+1}. {s.page?.startsWith('https://') ? <a href={s.page} target="_blank" rel="noopener noreferrer">{s.credit} ↗</a> : s.credit}{s.author && ' · '+s.author}{s.width && s.height ? ' · '+s.width+' × '+s.height : ''}{s.rights==='da_verificare' && ' · Diritti da verificare'}</p>)}
+        </details>
+        {editorial.audit && <details><summary>Valutazione AI della bozza iniziale</summary><p className="typ-caption">{Object.entries(editorial.audit.scores).map(([k,v])=>k+' '+v+'/10').join(' · ')}</p></details>}
+      </details>}
     </div>
   );
 }
@@ -302,15 +302,13 @@ export default function DraftPreviewPage() {
    VariantCard — preview asset + caption editor + publish button
    ────────────────────────────────────────────────────────────────── */
 
-function VariantCard({ variant, privateReviewDigest, privateRightsApproved, privatePublishEnabled, draftApproved, scheduleEnabled,sourcePublished,onChanged }: { variant: Variant; privateReviewDigest:string|null; privateRightsApproved:boolean; privatePublishEnabled:boolean; draftApproved: boolean; scheduleEnabled:boolean; sourcePublished:boolean; onChanged: () => void }) {
+function VariantCard({ draftTitle,sourceTitle,variant, privateReviewDigest, privateRightsApproved, privatePublishEnabled, draftApproved, scheduleEnabled,sourcePublished,onChanged }: { draftTitle:string;sourceTitle:string;variant: Variant; privateReviewDigest:string|null; privateRightsApproved:boolean; privatePublishEnabled:boolean; draftApproved: boolean; scheduleEnabled:boolean; sourcePublished:boolean; onChanged: () => void }) {
   const meta = PLATFORM_META[variant.platform] ?? PLATFORM_META.instagram;
-  const Icon = meta.Icon;
-  const statusInfo = STATUS_LABEL[variant.status];
 
   const [captionDraft, setCaptionDraft] = useState(variant.caption ?? '');
   const [savingCaption, setSavingCaption] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [scheduleOpen,setScheduleOpen]=useState<'now'|'later'|null>(null);
+  const [scheduleOpen,setScheduleOpen]=useState<'later'|null>(null);
   const [queueNotice,setQueueNotice]=useState<{expected:string;dueAt:string}|null>(null);
   const [scheduleAt,setScheduleAt]=useState(()=>romeInput(new Date(variant.scheduled_at??Date.now()+3600000)));
   const [scheduling,setScheduling]=useState(false);
@@ -318,6 +316,28 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
   const [deleting, setDeleting] = useState(false);
   /** Carousel slide navigation (per asset_urls multi-image) */
   const [slideIdx, setSlideIdx] = useState(0);
+  const swipe=useRef<{id:number;x:number;y:number}|null>(null);
+  const [tagsOpen,setTagsOpen]=useState(false);
+  const [tagInput,setTagInput]=useState('');
+  const [tagError,setTagError]=useState('');
+  const [tagEdit,setTagEdit]=useState<{baseStored:string;tags:string[]}|null>(null);
+  const tagEligible=supportsIgTags(variant.platform,variant.format);
+  const tagStored=variant.scheduledIgTags??null;
+  const storedKey=JSON.stringify(tagStored);
+  const tags=tagEdit?.baseStored===storedKey&&['asset_ready','scheduled'].includes(variant.status)?tagEdit.tags:(tagStored??[]);
+  const tagIntent=tagEligible&&(tags.length>0||tagStored!==null);
+  const tagEditable=scheduleEnabled&&tagEligible&&['asset_ready','scheduled'].includes(variant.status);
+  const suggestions=suggestIgTags([draftTitle,sourceTitle,variant.caption??''].join(' '));
+  const tagSummary=igTagSummary(tags);
+  const queuedTagsChanged=variant.status==='scheduled'&&JSON.stringify(tags)!==JSON.stringify(tagStored??[]);
+  const setTags=(next:string[])=>{setTagEdit({baseStored:storedKey,tags:next});setTagError('')};
+  const addTag=(raw:string)=>{
+    const value=normalizeIgHandle(raw);
+    if(!value){setTagError('Inserisci un nome utente Instagram valido.');return;}
+    if(tags.includes(value)){setTagError('Tag già presente.');return;}
+    if(tags.length>=MAX_IG_TAGS){setTagError('Massimo tre tag.');return;}
+    setTags([...tags,value]);setTagInput('');
+  };
   const privateDeck=variant.asset_meta?.recipe==='editorial_private_v1';
   const privateCount=privateDeck?Math.max(0,Math.min(8,variant.asset_meta?.slides_count??0)):0;
   const slides = privateDeck?(privateCount>1?Array.from({length:privateCount},(_,i)=>String(i+1)):null):variant.asset_urls && variant.asset_urls.length > 1 ? variant.asset_urls : null;
@@ -344,8 +364,8 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
   };
 
   const publishNow = async () => {
-    if (publishing||(privateDeck&&!privatePublishEnabled)) return;
-    if (!confirm(`Pubblicare ora su ${meta.label}? Andrà online subito sulla pagina LAVIKA.`)) return;
+    if (publishing||tagIntent||tagInput.trim()||(privateDeck&&!privatePublishEnabled)) return;
+    if (!confirm(`Pubblicare ora su ${meta.label}? Andrà online subito sulla pagina LAVIKA.${tagEligible?' Tag: nessuno.':''}`)) return;
     setPublishing(true);
     setActionError(null);
     try {
@@ -375,15 +395,17 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
   };
 
   const schedule=async(cancel:boolean,immediate=false)=>{
-    if(scheduling||captionDirty||queuePending)return;
+    if(scheduling||captionDirty||queuePending||(!cancel&&tagInput.trim()))return;
     const instant=romeInstant(scheduleAt);
     if(!cancel&&!immediate&&(!instant||Date.parse(instant)<=Date.now()+30000)){setActionError('Scegli un orario futuro valido (Roma).');return;}
     if(!cancel&&privateDeck&&!privateRightsApproved){setActionError('Approva contenuto e diritti per questa revisione.');return;}
-    if(immediate&&(!immediateVariant(variant,variant.platform)||!sourcePublished||!privateReviewDigest||!draftApproved||!scheduleEnabled))return;
-    if(!confirm(immediate?`Inserire in coda per pubblicare su ${meta.label}? Il contenuto sarà inviato al primo ciclo utile, solo su questo canale.`:cancel?'Annullare la programmazione?':`Programmare su ${meta.label} il ${scheduleAt.replace('T',' ')} (ora di Roma)? Il post verrà pubblicato automaticamente.${privateDeck?'':' Confermi anche i diritti d’uso e gli eventuali obblighi di credito per questo contenuto?'}`))return;
+    if(immediate&&(!immediateVariant(variant,variant.platform,tagIntent)||(variant.asset_meta?.atlasReview===true&&!sourcePublished)||(privateDeck&&!privateReviewDigest)||!draftApproved||!scheduleEnabled))return;
+    const tagLine=tagEligible?` Tag: ${tagSummary}.`:'';
+    const rightsLine=privateDeck?'':' Confermi anche i diritti d’uso e gli eventuali obblighi di credito per questo contenuto?';
+    if(!confirm(immediate?`Inserire in coda per pubblicare su ${meta.label}? Solo questo canale. La presa in carico richiede di solito 45–105 s; attendi lo stato Pubblicato.${tagLine}${rightsLine}`:cancel?'Annullare la programmazione?':`Programmare su ${meta.label} il ${scheduleAt.replace('T',' ')} (ora di Roma)? Il post verrà pubblicato automaticamente.${tagLine}${rightsLine}`))return;
     setScheduling(true);setActionError(null);
     try {
-      const r=await socialRequest(`/api/social/variants/${variant.id}/schedule`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,cancel,...(immediate?{immediate:true,channel:variant.platform}:{local:scheduleAt}),...(!cancel?(privateDeck?{reuseApprovedRights:true}:{rightsConfirmed:true}):{}),digest:privateReviewDigest,expected:variant.updated_at})});
+      const r=await socialRequest(`/api/social/variants/${variant.id}/schedule`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true,cancel,...(immediate?{immediate:true,channel:variant.platform}:{local:scheduleAt}),...(!cancel?(privateDeck?{reuseApprovedRights:true}:{rightsConfirmed:true}):{}),...(!cancel&&tagEligible?{igUserTags:tags}:{}),digest:privateReviewDigest,expected:variant.updated_at})});
       const b=await r.json();if(!r.ok||!b.ok)throw Error(b.error||'Errore programmazione');
       setScheduleOpen(null);setQueueNotice(immediate&&b.queued===true&&typeof b.dueAt==='string'?{expected:variant.updated_at,dueAt:b.dueAt}:null);onChanged();
     }catch(e){setActionError(e instanceof Error?e.message:'Errore');}finally{setScheduling(false)}
@@ -395,7 +417,10 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
   const canPublish = assetCanPublish && variant.status!=='scheduled' && !(variant.status==='failed'&&variant.scheduled_at) && draftApproved && (!privateDeck||privatePublishEnabled);
   const isPublished = variant.status === 'published';
   const queuePending=queueNotice?.expected===variant.updated_at;
-  const canOfferImmediate=scheduleEnabled&&draftApproved&&privateRightsApproved&&hasAsset&&Boolean(privateReviewDigest)&&immediateVariant(variant,variant.platform);
+  const canOfferImmediate=scheduleEnabled&&draftApproved&&hasAsset&&(!privateDeck||(privateRightsApproved&&Boolean(privateReviewDigest)))&&immediateVariant(variant,variant.platform,tagIntent);
+  const immediateBlocked=variant.asset_meta?.atlasReview===true&&!sourcePublished;
+  const canLegacyPublish=canPublish&&!canOfferImmediate&&!tagIntent;
+  const showTagPanel=tagEligible&&(tagEditable||tagStored!==null);
 
   // Constrain preview height on mobile so the card stays usable.
   // On tablet+ (md), switch to 2-col side-by-side.
@@ -403,13 +428,23 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
     <div
       className="card variant-card"
       style={{
-        padding: 16,
+        padding: 12,
         borderColor: isPublished ? 'color-mix(in oklab, var(--ok) 30%, transparent)' : 'var(--hairline-soft)',
       }}
     >
       <div className="variant-card-grid">
+        <style>{`@media(max-width:767px){.variant-card .variant-asset{max-height:68vh;max-width:100%}} @media(min-width:768px){.variant-card .variant-card-grid{grid-template-columns:minmax(260px,400px) minmax(0,1fr)}}`}</style>
         {/* Asset preview */}
-        <div className="variant-asset" style={{
+        <div className="variant-asset" onTouchStart={e=>{
+          if(!slides||e.touches.length!==1){swipe.current=null;return;}
+          const t=e.touches[0];swipe.current={id:t.identifier,x:t.clientX,y:t.clientY};
+        }} onTouchMove={e=>{if(e.touches.length!==1)swipe.current=null}} onTouchCancel={()=>{swipe.current=null}} onTouchEnd={e=>{
+          const start=swipe.current;swipe.current=null;
+          if(!slides||!start||e.touches.length!==0||e.changedTouches.length!==1)return;
+          const t=e.changedTouches[0];if(t.identifier!==start.id)return;
+          const dx=t.clientX-start.x,dy=t.clientY-start.y;
+          if(Math.abs(dx)>=45&&Math.abs(dx)>Math.abs(dy)*1.3)setSlideIdx(i=>Math.max(0,Math.min(slides.length-1,i+(dx<0?1:-1))));
+        }} style={{
           background: 'var(--card-muted)',
           borderRadius: 'var(--r-sm)',
           overflow: 'hidden',
@@ -418,6 +453,7 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
             : '4 / 5',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           position: 'relative',
+          touchAction:slides?'pan-y':undefined,
         }}>
           {privateDeck&&privateCount>0&&<PrivateEditorialPreview variantId={variant.id} index={slideIdx+1} total={privateCount} revision={privateReviewDigest}/> }
           {displayedAssetUrl && isImage && (
@@ -518,28 +554,9 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
 
       {/* Right side: meta + caption + actions */}
       <div className="vstack-tight" style={{ minWidth: 0 }}>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Icon className="w-4 h-4" style={{ color: meta.color }} />
-          <span className="typ-label">{meta.label}</span>
-          <span className="pill" style={{ fontSize: 10, padding: '2px 8px' }}>{variant.format}</span>
-          <span className="grow" />
-          <span
-            className="pill"
-            style={{ fontSize: 10, padding: '2px 8px', color: statusInfo.color, borderColor: statusInfo.color }}
-          >
-            {statusInfo.label}
-          </span>
-        </div>
-
-        {variant.asset_meta?.width && (
-          <div className="typ-micro" style={{ color: 'var(--text-muted)' }}>
-            {variant.asset_meta.width}×{variant.asset_meta.height}
-            {privateDeck ? <> · Anteprima privata</> : variant.asset_meta.recipe && <> · {variant.asset_meta.recipe}</>}
-          </div>
-        )}
-
+        <span className="typ-label">{variant.format==='carousel'?'Carosello':variant.format==='story'||variant.format==='story_video'?'Storia':variant.format==='feed_post'?'Post':variant.format}</span>
         {/* Caption editor */}
-        <div style={{ marginTop: 8 }}>
+        {(!['story','story_video'].includes(variant.format)||Boolean(variant.caption)||Boolean(captionDraft))&&<div style={{ marginTop: 8 }}>
           <div className="flex items-center gap-2 mb-1">
             <label className="typ-micro" style={{ color: 'var(--text-muted)' }}>Caption</label>
             {(variant.captionJob?.status === 'queued' || variant.captionJob?.status === 'claimed') && (
@@ -569,7 +586,29 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
                 : <><Save className="w-3.5 h-3.5" /> Salva caption</>}
             </button>
           )}
-        </div>
+        </div>}
+        {showTagPanel&&<section aria-label="Tag Instagram" style={{border:'1px solid var(--hairline-soft)',borderRadius:'var(--r-sm)',padding:'10px 12px',minWidth:0}}>
+          <button type="button" className="btn btn-ghost btn-sm w-full justify-between" aria-expanded={tagsOpen} onClick={()=>setTagsOpen(!tagsOpen)}>
+            <span>Tag Instagram · {tags.length}</span><span>{tagsOpen?'Chiudi':tagEditable?'Modifica':'Vedi'}</span>
+          </button>
+          {(!tagsOpen||variant.status==='scheduled')&&<p className="typ-caption break-words" style={{marginTop:4,color:'var(--text-muted)'}}>{variant.status==='scheduled'?<>In coda: {igTagSummary(tagStored??[])}</>:tagSummary}</p>}
+          {queuedTagsChanged&&<p className="typ-caption" style={{color:'var(--warning)'}}>Modifiche da confermare: {tagSummary}. La coda conserva la scelta precedente finché non confermi.</p>}
+          {tagsOpen&&<div className="space-y-2 mt-2">
+            {tags.map(t=><span key={t} className="pill mr-1 mb-1 inline-flex items-center gap-1" style={{maxWidth:'100%',overflowWrap:'anywhere'}}>@{t}{tagEditable&&<button type="button" aria-label={`Rimuovi @${t}`} onClick={()=>setTags(tags.filter(x=>x!==t))}>×</button>}</span>)}
+            {tagEditable&&<>
+              <p className="typ-caption">{variant.format==='carousel'?'Tag sulla prima foto.':'Menzioni nella Storia.'} Nessun invio finché non confermi.</p>
+              <div className="flex flex-wrap gap-2">
+                <input type="text" aria-label="Nome utente Instagram" placeholder="@nomeutente" autoComplete="off" autoCapitalize="none" spellCheck={false} value={tagInput} onChange={e=>{setTagInput(e.target.value);setTagError('')}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addTag(tagInput)}}} className="input flex-1 min-w-0" />
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!tagInput.trim()||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(tagInput)}>Aggiungi</button>
+              </div>
+              {tagError&&<p role="alert" className="typ-caption" style={{color:'var(--danger)'}}>{tagError}</p>}
+              <p className="typ-micro">Suggeriti · seleziona tu</p>
+              <div className="flex flex-wrap gap-1">{suggestions.filter(t=>!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(t)}>+ @{t}</button>)}</div>
+              <details><summary className="typ-caption">Altre pagine</summary><div className="flex flex-wrap gap-1 mt-2">{IG_KNOWN_PAGES.filter(t=>!suggestions.includes(t)&&!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(t)}>+ @{t}</button>)}</div></details>
+              {tags.length>0&&<button type="button" className="btn btn-ghost btn-sm" onClick={()=>setTags([])}>Rimuovi tutti</button>}
+            </>}
+          </div>}
+        </section>}
 
         {/* Error from variant or action */}
         {(variant.error || actionError) && (
@@ -582,16 +621,14 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
 
         {/* Action buttons */}
         <div className="flex items-center gap-2 flex-wrap mt-3">
-          {canPublish && (
-            <button onClick={publishNow} disabled={publishing} className="btn btn-primary btn-sm">
+          {canLegacyPublish && (
+            <button onClick={publishNow} disabled={publishing||Boolean(tagInput.trim())} className="btn btn-primary btn-sm">
               {publishing
                 ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Pubblicazione…</>
                 : <><Send className="w-3.5 h-3.5" /> Pubblica subito</>}
             </button>
           )}
-          {canOfferImmediate&&<button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||!sourcePublished||queuePending} onClick={()=>{setScheduleOpen(scheduleOpen==='now'?null:'now')}}><Send className="w-3.5 h-3.5" /> Pubblica subito</button>}
-          {canOfferImmediate&&!sourcePublished&&<span className="typ-caption">Pubblica prima la Pill per procedere subito.</span>}
-          {privateDeck && draftApproved && !privatePublishEnabled && !isPublished && variant.status!=='scheduled' && <span className="typ-caption">{scheduleEnabled&&privateReviewDigest?'Anteprima protetta · invio con conferma':'Pubblicazione privata non disponibile · anteprima protetta'}</span>}
+          {canOfferImmediate&&<button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||immediateBlocked||queuePending||Boolean(tagInput.trim())} onClick={()=>schedule(false,true)}><Send className="w-3.5 h-3.5" /> Pubblica subito</button>}
           {assetCanPublish && !draftApproved && !privateDeck && (
             <span className="typ-caption" style={{ color: 'var(--text-muted)' }}>Approva il pacchetto per pubblicare</span>
           )}
@@ -608,7 +645,7 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
           )}
           {!isPublished && (
             <>
-              {scheduleEnabled && draftApproved && hasAsset && ['asset_ready','scheduled'].includes(variant.status) && ['instagram','facebook'].includes(variant.platform) && ['carousel','story','story_video','feed_post'].includes(variant.format) && (!privateDeck||(privateRightsApproved&&Boolean(privateReviewDigest))) && <button className="btn btn-ghost btn-sm" disabled={scheduling||captionDirty||queuePending} onClick={()=>{setScheduleOpen(scheduleOpen==='later'?null:'later')}}><Clock className="w-3.5 h-3.5" /> {variant.status==='scheduled'?'Modifica orario':'Programma'}</button>}
+              {scheduleEnabled && draftApproved && hasAsset && ['asset_ready','scheduled'].includes(variant.status) && ['instagram','facebook'].includes(variant.platform) && ['carousel','story','story_video','feed_post'].includes(variant.format) && (!privateDeck||(privateRightsApproved&&Boolean(privateReviewDigest))) && <button className="btn btn-ghost btn-sm" disabled={scheduling||captionDirty||queuePending||Boolean(tagInput.trim())} onClick={()=>{setScheduleOpen(scheduleOpen==='later'?null:'later')}}><Clock className="w-3.5 h-3.5" /> {variant.status==='scheduled'?'Modifica orario':'Programma'}</button>}
               {variant.status==='scheduled'&&<button className="btn btn-ghost btn-sm" disabled={scheduling} onClick={()=>schedule(true)}>Annulla programmazione</button>}
               {!privateDeck&&!['scheduled','publishing'].includes(variant.status)&&<button onClick={removeVariant} disabled={deleting} className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }}>
                 <Trash2 className="w-3.5 h-3.5" /> Rimuovi
@@ -616,18 +653,16 @@ function VariantCard({ variant, privateReviewDigest, privateRightsApproved, priv
             </>
           )}
         </div>
+        {canOfferImmediate&&immediateBlocked&&<p className="typ-caption">Pubblica prima la Pill per procedere subito.</p>}
         {variant.status==='scheduled'&&variant.scheduled_at&&<p role="status" className="typ-caption mt-2">Programmato su {meta.label} · {new Intl.DateTimeFormat('it-IT',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Rome'}).format(new Date(variant.scheduled_at))} · Roma</p>}
-        {scheduleOpen==='now'&&canOfferImmediate&&<section aria-label={`Pubblica subito su ${meta.label}`} className="space-y-2 border rounded-lg p-3 mt-2">
-           <p className="typ-caption">Solo su {meta.label}. La presa in carico richiede di solito 45–105 secondi. Attendi lo stato Pubblicato.</p>
-           <button className="btn btn-primary btn-sm" disabled={scheduling||captionDirty||!sourcePublished||queuePending} onClick={()=>schedule(false,true)}>Conferma su {meta.label}</button>
-        </section>}
         {(queuePending||(queueNotice!==null&&variant.status==='scheduled'&&Date.parse(queueNotice.dueAt)===Date.parse(variant.scheduled_at??'')))&&<p role="status" className="typ-caption mt-2">Richiesta inserita in coda per {meta.label}. La pubblicazione non è ancora confermata.</p>}
         {scheduleOpen==='later'&&<section aria-label={`Programmazione ${meta.label}`} className="space-y-2 border rounded-lg p-3 mt-2">
            <label className="block" htmlFor={`schedule-${variant.id}`}>Data e ora · Roma</label>
            <input id={`schedule-${variant.id}`} type="datetime-local" value={scheduleAt} min={romeInput(new Date(Date.now()+60000))} onChange={e=>setScheduleAt(e.target.value)} className="w-full max-w-full" />
            <p className="typ-caption">Pubblicazione automatica anche a Control chiuso. Se l'orario viene superato di oltre 15 minuti o il contenuto cambia, il post non parte.</p>
-           <button className="btn btn-primary btn-sm" onClick={()=>schedule(false)} disabled={scheduling||captionDirty}>{privateDeck?'Conferma programmazione':'Conferma programmazione e diritti'}</button>
+           <button className="btn btn-primary btn-sm" onClick={()=>schedule(false)} disabled={scheduling||captionDirty||Boolean(tagInput.trim())}>{privateDeck?'Conferma programmazione':'Conferma programmazione e diritti'}</button>
         </section>}
+        {variant.asset_meta?.width&&<details className="typ-caption" style={{color:'var(--text-muted)'}}><summary>Dettagli tecnici</summary>{variant.asset_meta.width}×{variant.asset_meta.height}{privateDeck?' · Anteprima privata':''}</details>}
       </div>
       </div>
     </div>

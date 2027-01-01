@@ -1,3 +1,4 @@
+import {graphIgTagFields} from '@/lib/social/instagram-tags';
 /**
  * Meta publisher — funzioni di publish per Facebook Page + Instagram Business.
  *
@@ -231,6 +232,7 @@ export async function publishIgPhotoPost(opts: {
 export async function publishIgCarouselPost(opts: {
   imageUrls: string[];      // 2-10, JPEG/PNG, HTTPS pubblico
   caption?: string;
+  igUserTags?: string[];
 }): Promise<IgPostResult> {
   const cfg = getMetaConfig();
   if (!cfg) throw new Error('Meta env vars not configured');
@@ -238,12 +240,14 @@ export async function publishIgCarouselPost(opts: {
     throw new Error(`IG Carousel richiede 2-10 slide (ricevute ${opts.imageUrls.length})`);
   }
 
+  const tagFields=graphIgTagFields(opts.igUserTags,'carousel');
   // Step 1: child containers (in parallelo)
   const childContainers = await Promise.all(
-    opts.imageUrls.map(url =>
+    opts.imageUrls.map((url,index) =>
       metaPost<{ id: string }>(`/${cfg.igBusinessId}/media`, {
         image_url: url,
         is_carousel_item: 'true',
+        ...(index===0?tagFields:{}),
       })
     )
   );
@@ -342,7 +346,8 @@ export async function publishFbCarouselPost(opts: {
 
 export async function publishIgStoryPhoto(opts: {
   imageUrl: string;
-  caption?: string;     // appears in story sticker (link / mention) — non sempre visibile
+  caption?: string;
+  igUserTags?: string[]; // Story user_tags without coordinates
 }): Promise<IgPostResult> {
   const cfg = getMetaConfig();
   if (!cfg) throw new Error('Meta env vars not configured');
@@ -353,6 +358,7 @@ export async function publishIgStoryPhoto(opts: {
       image_url: opts.imageUrl,
       media_type: 'STORIES',
       caption: opts.caption ?? '',
+      ...graphIgTagFields(opts.igUserTags,'story'),
     }
   );
   const containerId = container.id;
@@ -380,6 +386,7 @@ export async function publishIgStoryPhoto(opts: {
 export async function publishIgStoryVideo(opts: {
   videoUrl: string;
   caption?: string;
+  igUserTags?: string[];
 }): Promise<IgPostResult> {
   const cfg = getMetaConfig();
   if (!cfg) throw new Error('Meta env vars not configured');
@@ -390,6 +397,7 @@ export async function publishIgStoryVideo(opts: {
       video_url: opts.videoUrl,
       media_type: 'STORIES',
       caption: opts.caption ?? '',
+      ...graphIgTagFields(opts.igUserTags,'story'),
     }
   );
   const containerId = container.id;

@@ -1,3 +1,4 @@
+import {supportsIgTags,validIgTags} from './instagram-tags';
 import {
   publishFbPhotoPost, publishIgPhotoPost,
   publishIgStoryPhoto, publishIgStoryVideo,
@@ -37,7 +38,8 @@ function getPublicAssetUrl(req: Request, variantId: string, assetUrl: string): s
 }
 
 
-export async function publishPreparedVariant(req:Request,variant:{id:string;platform:string;format:string;caption?:string|null;asset_url:string;asset_urls:string[]}) {
+export async function publishPreparedVariant(req:Request,variant:{id:string;platform:string;format:string;caption?:string|null;asset_url:string;asset_urls:string[]},igUserTags?:string[]) {
+ if(igUserTags!==undefined&&(!supportsIgTags(variant.platform,variant.format)||!validIgTags(igUserTags)))throw Error('Invalid scheduled Instagram tags');
  const id=variant.id;const isCarousel=variant.format==='carousel';
     let result: { id: string; permalink?: string; external_post_url?: string };
 
@@ -63,16 +65,16 @@ export async function publishPreparedVariant(req:Request,variant:{id:string;plat
 
     if (variant.platform === 'instagram') {
       if (fmt === 'story_video') {
-        const r = await publishIgStoryVideo({ videoUrl: publicAssetUrl, caption });
+        const r = await publishIgStoryVideo({ videoUrl: publicAssetUrl, caption,igUserTags });
         result = { id: r.id, permalink: r.permalink };
       } else if (fmt === 'story') {
-        const r = await publishIgStoryPhoto({ imageUrl: publicAssetUrl, caption });
+        const r = await publishIgStoryPhoto({ imageUrl: publicAssetUrl, caption,igUserTags });
         result = { id: r.id, permalink: r.permalink };
       } else if (fmt === 'feed_post') {
         const r = await publishIgPhotoPost({ imageUrl: publicAssetUrl, caption });
         result = { id: r.id, permalink: r.permalink };
       } else if (fmt === 'carousel') {
-        const r = await publishIgCarouselPost({ imageUrls: publicAssetUrls, caption });
+        const r = await publishIgCarouselPost({ imageUrls: publicAssetUrls, caption,igUserTags });
         result = { id: r.id, permalink: r.permalink };
       } else {
         throw new Error(`Format '${fmt}' su Instagram non ancora supportato (TODO: reel)`);

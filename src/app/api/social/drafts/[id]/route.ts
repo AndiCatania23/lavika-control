@@ -1,3 +1,4 @@
+import {validIgTags} from '@/lib/social/instagram-tags';
 import {publishedPill,approvedRevisionRights} from '@/lib/social/schedule-immediate';
 import {isPrivateRecipe,reviewCurrent} from '@/lib/social/private-editorial/core';
 import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
@@ -63,6 +64,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     jobs = js ?? [];
     captionJobs = cjs ?? [];
   }
+  const tagsByVariant=new Map<string,string[]>();
+  if(variantIds.length>0&&process.env.SOCIAL_SCHEDULE_ENABLED==='true'){
+    const q=await supabaseServer.from('social_schedule_v1').select('variant_id,ig_user_tags').in('variant_id',variantIds);
+    if(q.error)return NextResponse.json({error:'Coda social non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});
+    for(const row of q.data??[]){
+      if(row.ig_user_tags===null)continue;
+      if(!validIgTags(row.ig_user_tags))return NextResponse.json({error:'Tag programmati da verificare'},{status:503,headers:{'Cache-Control':'private, no-store'}});
+      tagsByVariant.set(row.variant_id,row.ig_user_tags);
+    }
+  }
   // Group: latest job per variant
   const jobByVariant = new Map<string, typeof jobs[0]>();
   for (const j of jobs) {
@@ -113,6 +124,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     draft,scheduleEnabled:process.env.SOCIAL_SCHEDULE_ENABLED==='true',atlasReview,sourceChanged,sourcePublished:atlasReview&&publishedPill(source),privateReviewDigest:sourceChanged?null:privateReviewDigest,privateRightsApproved,privatePublishEnabled:!atlasReview&&PRIVATE_PUBLISH(),
     variants: (variants ?? []).map(v => ({
       ...v,
+      scheduledIgTags:tagsByVariant.get(v.id)??null,
       latestJob: jobByVariant.get(v.id) ?? null,
       captionJob: captionJobByVariant.get(v.id) ?? null,
     })),
