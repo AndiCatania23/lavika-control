@@ -19,13 +19,13 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
  if(!b||b.confirmed!==true||typeof b.expected!=='string'||!Number.isFinite(Date.parse(b.expected))||typeof b.cancel!=='boolean')return err('Conferma esplicita necessaria',400);
  const immediate=b.immediate===true;
  const hasTags=b.igUserTags!==undefined;
- if(hasTags&&(!validIgTags(b.igUserTags)||b.cancel))return err('Lista tag Instagram non valida',400);
+ if(hasTags&&(!validIgTags(b.igUserTags,'story')||b.cancel))return err('Lista tag Instagram non valida',400);
  if(b.immediate!==undefined&&b.immediate!==false&&!immediateRequest(b))return err('Conferma esplicita, diritti e canale richiesti',400);
  let due=b.cancel||immediate?null:typeof b.local==='string'?romeInstant(b.local):null;
  if(!b.cancel&&!immediate&&(!due||Date.parse(due)<=Date.now()+30000||(b.rightsConfirmed!==true&&b.reuseApprovedRights!==true)))return err('Data futura (ora di Roma) e diritti confermati richiesti',400);
  const {data:v,error}=await supabaseServer.from('social_variants').select('*').eq('id',id).maybeSingle();
  if(error||!v)return err('Variante non disponibile',409);
- if(hasTags&&!supportsIgTags(v.platform,v.format))return err('Tag non disponibili su questo canale e formato',400);
+ if(hasTags&&(!supportsIgTags(v.platform,v.format)||!validIgTags(b.igUserTags,v.format)))return err('Tag non disponibili su questo canale e formato',400);
  if(immediate&&!immediateVariant(v,b.channel,hasTags))return err('Variante non disponibile per pubblicazione subito. Ricarica e verifica.',409);
  const {status:ignoredStatus,scheduled_at:ignoredSchedule,error:ignoredError,updated_at:ignoredUpdated,published_at:ignoredPublished,external_post_id:ignoredId,external_post_url:ignoredUrl,...snapshot}=v;
  const privateDeck=isPrivateRecipe(v);let source=null;
@@ -55,7 +55,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
  }
  // Calcolo all'ultimo per mantenere il margine SQL di 30 secondi.
  if(immediate)due=immediateDue();
- const r=await supabaseServer.rpc(hasTags?'social_schedule_set_v2':'social_schedule_set_v1',{p_variant:id,p_admin:auth.id,p_due:due,p_expected:b.expected,p_snapshot:snapshot,p_source:source,p_digest:!b.cancel&&privateDeck?b.digest:null,p_cancel:b.cancel,p_rights:rights,...(hasTags?{p_tags:b.igUserTags}:{})});
+ const r=await supabaseServer.rpc(hasTags?'social_schedule_set_v3':'social_schedule_set_v1',{p_variant:id,p_admin:auth.id,p_due:due,p_expected:b.expected,p_snapshot:snapshot,p_source:source,p_digest:!b.cancel&&privateDeck?b.digest:null,p_cancel:b.cancel,p_rights:rights,...(hasTags?{p_tags:b.igUserTags}:{})});
  if(r.error)return err('Programmazione non disponibile',503);
  return r.data===true?NextResponse.json(immediate?{ok:true,queued:true,dueAt:due}:{ok:true},{headers}):err('Versione, approvazione o stato cambiato. Ricarica e verifica.',409);
 }

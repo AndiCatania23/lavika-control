@@ -12,7 +12,7 @@ export function publishedPill(p:unknown,now=Date.now()){
 export function immediateRequest(b:Record<string,unknown>){
  return b.immediate===true&&b.cancel===false&&b.confirmed===true&&(b.rightsConfirmed===true||b.reuseApprovedRights===true)
  &&(b.channel==='instagram'||b.channel==='facebook')&&b.local===undefined
- &&((typeof b.digest==='string'&&/^[a-f0-9]{64}$/.test(b.digest))||(b.channel==='instagram'&&b.rightsConfirmed===true&&validIgTags(b.igUserTags)))
+ &&((typeof b.digest==='string'&&/^[a-f0-9]{64}$/.test(b.digest))||(b.channel==='instagram'&&b.rightsConfirmed===true&&validIgTags(b.igUserTags,'story')))
  &&typeof b.expected==='string'&&Number.isFinite(Date.parse(b.expected));
 }
 export function immediateVariant(v:unknown,channel:unknown,tagged=false){

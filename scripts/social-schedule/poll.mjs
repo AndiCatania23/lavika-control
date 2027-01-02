@@ -6,7 +6,7 @@ try{
  if(op==='schedule-worker'){
   const base='https://znvykgdgjcvubodeoczr.supabase.co/rest/v1/';
   const get=async path=>{const r=await fetch(base+path,{redirect:'error',headers:{apikey:secret,Authorization:'Bearer '+secret},signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('queue lookup failed');return r.json()};
-  const due=await get('rpc/social_schedule_due_v1');
+  const due=await get('rpc/social_schedule_due_v3');
   if(!Array.isArray(due))throw Error('queue unavailable');
   if(!due.length){
    const stale=await get('social_schedule_v1?select=variant_id&state=eq.claimed&claimed_at=lt.'+encodeURIComponent(new Date(Date.now()-600000).toISOString())+'&limit=1');

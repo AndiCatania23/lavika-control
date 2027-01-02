@@ -24,12 +24,12 @@ export async function POST(req:Request){
   await db.from('social_variants').update({status:'failed',error:'Esito da riconciliare: non ritentare automaticamente',updated_at:new Date().toISOString()}).eq('id',q.variant_id).eq('status','publishing');
   await db.from('social_schedule_v1').update({state:'uncertain'}).eq('variant_id',q.variant_id).eq('state','claimed');
  }
- const due=await db.rpc('social_schedule_due_v2');
+ const due=await db.rpc('social_schedule_due_v3');
  if(due.error)return resp({error:'Coda non disponibile'},503);
  if(!due.data?.length)return resp({ok:true,state:'idle'});
  const claims:{id:string;data:any}[]=[];
  for(const q of due.data as {variant_id:string}[]){
-   const claim=await db.rpc('social_schedule_claim_v2',{p_variant:q.variant_id});
+   const claim=await db.rpc('social_schedule_claim_v3',{p_variant:q.variant_id});
    if(!claim.error&&claim.data)claims.push({id:q.variant_id,data:claim.data});
    if(claims.length===2)break;
  }
@@ -38,7 +38,7 @@ export async function POST(req:Request){
  const results=await Promise.all(claims.map(async({id,data})=>{
  const {variant,privateClaim,igUserTags}=data;
  try {
-   if(!Object.prototype.hasOwnProperty.call(data,'igUserTags')||(igUserTags!==null&&(!validIgTags(igUserTags)||!supportsIgTags(variant.platform,variant.format))))throw Error('invalid claimed Instagram tags');
+   if(!Object.prototype.hasOwnProperty.call(data,'igUserTags')||(igUserTags!==null&&(!validIgTags(igUserTags,variant.format)||!supportsIgTags(variant.platform,variant.format))))throw Error('invalid claimed Instagram tags');
    const tags=igUserTags===null?undefined:igUserTags;
    if(!['instagram','facebook'].includes(variant.platform)||!ready[variant.platform as 'instagram'|'facebook']||(privateClaim&&!ready.privateReady))throw Error('channel unavailable');
    if(!privateClaim&&!readyScheduledAssets(variant))throw Error('asset unavailable');

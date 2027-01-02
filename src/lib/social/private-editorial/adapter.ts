@@ -16,7 +16,7 @@ export async function privateRpc(name:string,args:Record<string,unknown>){
  const {data,error}=await supabaseServer.rpc(name,args);if(error)throw Error('private editor unavailable');return data;
 }
 export async function publishPrivateClaim(claim:PrivateClaim,scheduled=false,igUserTags?:string[]){
- if(igUserTags!==undefined&&(!scheduled||!supportsIgTags(claim.platform,claim.manifest?.kind)||!validIgTags(igUserTags)))throw Error('Invalid private Instagram tags');
+ if(igUserTags!==undefined&&(!scheduled||!supportsIgTags(claim.platform,claim.manifest?.kind)||!validIgTags(igUserTags,claim.manifest?.kind)))throw Error('Invalid private Instagram tags');
  // Active only once private storage + migration + publisher gate are reviewed and explicitly enabled.
  if(!(scheduled?PRIVATE_MODE()&&process.env.SOCIAL_SCHEDULE_ENABLED==='true':PRIVATE_PUBLISH())||!r2MediaClient||MEDIA_PUBLIC_BASE_URL!=='https://media.lavikasport.app')throw Error('private publish disabled');
  const s3=r2MediaClient;

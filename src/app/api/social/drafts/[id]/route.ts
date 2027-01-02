@@ -1,4 +1,4 @@
-import {validIgTags} from '@/lib/social/instagram-tags';
+import {validIgTags,supportsIgTags} from '@/lib/social/instagram-tags';
 import {publishedPill,approvedRevisionRights} from '@/lib/social/schedule-immediate';
 import {isPrivateRecipe,reviewCurrent} from '@/lib/social/private-editorial/core';
 import {privateRpc,PRIVATE_MODE,PRIVATE_PUBLISH} from '@/lib/social/private-editorial/adapter';
@@ -70,7 +70,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if(q.error)return NextResponse.json({error:'Coda social non disponibile'},{status:503,headers:{'Cache-Control':'private, no-store'}});
     for(const row of q.data??[]){
       if(row.ig_user_tags===null)continue;
-      if(!validIgTags(row.ig_user_tags))return NextResponse.json({error:'Tag programmati da verificare'},{status:503,headers:{'Cache-Control':'private, no-store'}});
+      const taggedVariant=(variants??[]).find(v=>v.id===row.variant_id);
+      if(!taggedVariant||!supportsIgTags(taggedVariant.platform,taggedVariant.format)||!validIgTags(row.ig_user_tags,taggedVariant.format))return NextResponse.json({error:'Tag programmati da verificare'},{status:503,headers:{'Cache-Control':'private, no-store'}});
       tagsByVariant.set(row.variant_id,row.ig_user_tags);
     }
   }

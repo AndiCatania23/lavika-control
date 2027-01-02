@@ -8,7 +8,10 @@ test('tags canonical, strict limits, no duplicates, context-only suggestions',()
  for(const x of ['','@','foo..bar','foo.','http://foo','foo bar','a'.repeat(31)])assert.equal(normalizeIgHandle(x),null);
  assert(validIgTags([]));assert(validIgTags(['foo','bar']));
  for(const x of [['foo','foo'],['Foo'],['@foo'],['foo','bar','baz','quux'],null,{},'foo'])assert(!validIgTags(x));
- assert.equal(IG_KNOWN_PAGES.length,8);
+ const required=['pianeta_rossoazzurro','catania_a_vita','news.rossazzurri','cataniasiamonoi46','catania46official','le_tifose_rossazzurre','magicocataniachannel','asostegnodelcatania'];
+ assert(required.every(t=>(IG_KNOWN_PAGES as readonly string[]).includes(t)));
+ assert(validIgTags(required,'story'));assert(validIgTags(required,'story_video'));assert(!validIgTags(required,'carousel'));assert(!validIgTags([...required,'ninth'],'story'));
+ assert(!suggestIgTags('Pronostici Catania').includes('officialcataniafc'));
  assert(suggestIgTags('Catania contro Campobasso').includes('campobassofc'));assert(!suggestIgTags('Catania al Massimino').includes('campobassofc'));assert(suggestIgTags('Regolamento della Serie C').includes('tuttoc_official'));
  assert(!supportsIgTags('facebook','story'));
  assert.deepEqual(graphIgTagFields([], 'story'),{});assert.deepEqual(graphIgTagFields(undefined,'carousel'),{});
@@ -34,9 +37,9 @@ test('actual Graph container calls are exact; no tagged parent or other photos, 
    return Response.json(u.searchParams.get('fields')==='permalink'?{permalink:'https://fixture.invalid/post'}:{status_code:'FINISHED'});
  };
  try{
- const tags=['fixture.one','fixture_two'];
- for(const run of [()=>publishIgStoryPhoto({imageUrl:'https://fixture.invalid/a.jpg',igUserTags:tags}),()=>publishIgStoryVideo({videoUrl:'https://fixture.invalid/a.mp4',igUserTags:tags})]){
-  calls.length=0;await run();assert.equal(calls.length,2);assert.equal(calls[0].form.media_type,'STORIES');assert.deepEqual(JSON.parse(calls[0].form.user_tags),tags.map(username=>({username})));assert(!('user_tags'in calls[1].form));assert(!('collaborators'in calls[0].form));
+ const tags=['fixture.one','fixture_two'];const storyTags=[...tags,'fixture3','fixture4','fixture5','fixture6','fixture7','fixture8'];
+ for(const run of [()=>publishIgStoryPhoto({imageUrl:'https://fixture.invalid/a.jpg',igUserTags:storyTags}),()=>publishIgStoryVideo({videoUrl:'https://fixture.invalid/a.mp4',igUserTags:storyTags})]){
+  calls.length=0;await run();assert.equal(calls.length,2);assert.equal(calls[0].form.media_type,'STORIES');assert.deepEqual(JSON.parse(calls[0].form.user_tags),storyTags.map(username=>({username})));assert(!('user_tags'in calls[1].form));assert(!('collaborators'in calls[0].form));
  }
  calls.length=0;await publishIgCarouselPost({imageUrls:['https://fixture.invalid/a.jpg','https://fixture.invalid/b.jpg','https://fixture.invalid/c.jpg'],caption:'fixture caption',igUserTags:tags});
  assert.equal(calls.length,5);const first=calls.find(c=>c.form.image_url?.endsWith('/a.jpg'))!;

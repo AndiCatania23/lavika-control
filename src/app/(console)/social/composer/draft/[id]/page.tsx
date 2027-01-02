@@ -1,5 +1,5 @@
 'use client';
-import {supportsIgTags,normalizeIgHandle,igTagSummary,suggestIgTags,MAX_IG_TAGS,IG_KNOWN_PAGES} from '@/lib/social/instagram-tags';
+import {supportsIgTags,normalizeIgHandle,igTagSummary,suggestIgTags,igTagLimit,IG_KNOWN_PAGES} from '@/lib/social/instagram-tags';
 import {immediateVariant} from '@/lib/social/schedule-immediate';
 import {romeInput,romeInstant} from '@/lib/pillSchedule';
 
@@ -321,6 +321,7 @@ function VariantCard({ draftTitle,sourceTitle,variant, privateReviewDigest, priv
   const [tagInput,setTagInput]=useState('');
   const [tagError,setTagError]=useState('');
   const [tagEdit,setTagEdit]=useState<{baseStored:string;tags:string[]}|null>(null);
+  const tagLimit=igTagLimit(variant.format);
   const tagEligible=supportsIgTags(variant.platform,variant.format);
   const tagStored=variant.scheduledIgTags??null;
   const storedKey=JSON.stringify(tagStored);
@@ -335,7 +336,7 @@ function VariantCard({ draftTitle,sourceTitle,variant, privateReviewDigest, priv
     const value=normalizeIgHandle(raw);
     if(!value){setTagError('Inserisci un nome utente Instagram valido.');return;}
     if(tags.includes(value)){setTagError('Tag già presente.');return;}
-    if(tags.length>=MAX_IG_TAGS){setTagError('Massimo tre tag.');return;}
+    if(tags.length>=tagLimit){setTagError(`Massimo ${tagLimit} tag.`);return;}
     setTags([...tags,value]);setTagInput('');
   };
   const privateDeck=variant.asset_meta?.recipe==='editorial_private_v1';
@@ -589,7 +590,7 @@ function VariantCard({ draftTitle,sourceTitle,variant, privateReviewDigest, priv
         </div>}
         {showTagPanel&&<section aria-label="Tag Instagram" style={{border:'1px solid var(--hairline-soft)',borderRadius:'var(--r-sm)',padding:'10px 12px',minWidth:0}}>
           <button type="button" className="btn btn-ghost btn-sm w-full justify-between" aria-expanded={tagsOpen} onClick={()=>setTagsOpen(!tagsOpen)}>
-            <span>Tag Instagram · {tags.length}</span><span>{tagsOpen?'Chiudi':tagEditable?'Modifica':'Vedi'}</span>
+            <span>Tag Instagram · {tags.length}/{tagLimit}</span><span>{tagsOpen?'Chiudi':tagEditable?'Modifica':'Vedi'}</span>
           </button>
           {(!tagsOpen||variant.status==='scheduled')&&<p className="typ-caption break-words" style={{marginTop:4,color:'var(--text-muted)'}}>{variant.status==='scheduled'?<>In coda: {igTagSummary(tagStored??[])}</>:tagSummary}</p>}
           {queuedTagsChanged&&<p className="typ-caption" style={{color:'var(--warning)'}}>Modifiche da confermare: {tagSummary}. La coda conserva la scelta precedente finché non confermi.</p>}
@@ -599,12 +600,12 @@ function VariantCard({ draftTitle,sourceTitle,variant, privateReviewDigest, priv
               <p className="typ-caption">{variant.format==='carousel'?'Tag sulla prima foto.':'Menzioni nella Storia.'} Nessun invio finché non confermi.</p>
               <div className="flex flex-wrap gap-2">
                 <input type="text" aria-label="Nome utente Instagram" placeholder="@nomeutente" autoComplete="off" autoCapitalize="none" spellCheck={false} value={tagInput} onChange={e=>{setTagInput(e.target.value);setTagError('')}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addTag(tagInput)}}} className="input flex-1 min-w-0" />
-                <button type="button" className="btn btn-ghost btn-sm" disabled={!tagInput.trim()||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(tagInput)}>Aggiungi</button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!tagInput.trim()||tags.length>=tagLimit} onClick={()=>addTag(tagInput)}>Aggiungi</button>
               </div>
               {tagError&&<p role="alert" className="typ-caption" style={{color:'var(--danger)'}}>{tagError}</p>}
               <p className="typ-micro">Suggeriti · seleziona tu</p>
-              <div className="flex flex-wrap gap-1">{suggestions.filter(t=>!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(t)}>+ @{t}</button>)}</div>
-              <details><summary className="typ-caption">Altre pagine</summary><div className="flex flex-wrap gap-1 mt-2">{IG_KNOWN_PAGES.filter(t=>!suggestions.includes(t)&&!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=MAX_IG_TAGS} onClick={()=>addTag(t)}>+ @{t}</button>)}</div></details>
+              <div className="flex flex-wrap gap-1">{suggestions.filter(t=>!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=tagLimit} onClick={()=>addTag(t)}>+ @{t}</button>)}</div>
+              <details><summary className="typ-caption">Altre pagine</summary><div className="flex flex-wrap gap-1 mt-2">{IG_KNOWN_PAGES.filter(t=>!suggestions.includes(t)&&!tags.includes(t)).map(t=><button key={t} type="button" className="btn btn-ghost btn-sm" disabled={tags.includes(t)||tags.length>=tagLimit} onClick={()=>addTag(t)}>+ @{t}</button>)}</div></details>
               {tags.length>0&&<button type="button" className="btn btn-ghost btn-sm" onClick={()=>setTags([])}>Rimuovi tutti</button>}
             </>}
           </div>}
